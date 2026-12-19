@@ -1,49 +1,32 @@
-def run_tasks [args] {
-    cd $env.DESVIO_CONFIG_DIR
-    let names = $args | take while {|arg| not ($arg | str starts-with '-') }
-    let count = $names | length
-    let tail = $args | skip $count
-    let params = if $tail.0? == '--' { $tail | skip } else { $tail }
-    let tasks = ls | where {|f| $f.name =~ '\.(nu|sh)$' and ($f.name | path expand | path type) == file }
-        | each {|f| {name: ($f.name | path parse).stem, script: ($f.name | path expand --no-symlink), executable: ((^test -x $f.name | complete).exit_code == 0)} }
-        | sort-by script | uniq-by name
-    let list = $tasks | each {|t| if $t.executable { $t.name } else { $"($t.name) \(not executable\)" } }
+source common.nu
+source usage.nu
 
-    if $count == 0 {
-        if ($params | is-not-empty) { die $"unknown option: ($params.0)  \(try: desvio help run\)" }
-        if ($tasks | is-empty) {
-            die $"no tasks in ($env.PWD).
-  A task is an executable <name>.nu in that directory. See: desvio help run"
+def build_options [args] {
+    mut opts = {base: '', assemble: false, resolve: true, keep: false, bisect: '', forget: []}
+    mut forget = false
+    for arg in $args {
+        if $forget {
+            $opts.forget = $opts.forget | append $arg
+            $forget = false
+            continue
         }
-        print $"\ntasks in ($env.PWD):\n"
-        for name in $list { print $"  desvio run ($name)" }
-        exit 2
-    }
-    if $count > 1 and ($params | is-not-empty) {
-        die $"arguments belong to one task, and you named ($count): ($names | str join ' ')"
-    }
-
-    # Validate the whole chain before starting its first task.
-    let scripts = $names | each {|name|
-        if '/' in $name or $name in ['.' '..'] { die $"'($name)' is a path, and run takes a bare name" }
-        let task = $tasks | where name == $name | get -o 0
-        if $task == null {
-            let hint = if ($list | is-empty) { '' } else { $"\n  There is:\n    ($list | str join "\n    ")" }
-            die $"no task '($name)' — nothing at ($env.PWD)/($name).nu($hint)"
-        }
-        if not $task.executable { die $"($task.script) is not executable: chmod +x ($task.script)" }
-        $task.script
-    }
-    for item in ($scripts | enumerate) {
-        let i = $item.index
-        let script = $item.item
-        let suffix = if $count > 1 { $"  \(($i + 1)/($count)\)" } else { $" ($params | str join ' ')" }
-        log $"run ($names | get $i)($suffix)"
-        if $i + 1 == $count { exec $script ...$params }
-        try { ^$script } catch {|err|
-            die $"task '($names | get $i)' failed \(exit ($err.exit_code? | default 1)\) — stopped before ($names | get ($i + 1))"
+        match $arg {
+            '--assemble-only' => { $opts.assemble = true }
+            '--no-resolve' => { $opts.resolve = false }
+            '--keep-going' => { $opts.keep = true }
+            '--bisect-gate' => { $opts.bisect = '1' }
+            '--no-bisect-gate' => { $opts.bisect = '0' }
+            '--forget' => { $forget = true }
+            '-h' | '--help' => { usage build; exit 0 }
+            _ => {
+                if ($arg | str starts-with '-') { die $"unknown option: ($arg)" }
+                if $opts.base != '' { die $"more than one base given: '($opts.base)' and '($arg)'" }
+                $opts.base = $arg
+            }
         }
     }
+    if $forget { die '--forget needs a branch name' }
+    $opts
 }
 
 def acquire_lock [dir] {
@@ -103,7 +86,7 @@ def abort_merge [] {
         log $"aborted the merge of (short $merging)  (gitw log -1 --format=%s $merging)"
     } else {
         log $"aborted the merge of ($topic) \((short $merging)\)"
-        print $"       comment it out of ($env.DESVIO_MANIFEST) or rebase it before rebuilding"
+        print $"       comment it out of config.desvio.manifest or rebase it before rebuilding"
     }
     print '       the build tree is back on the last merge that succeeded'
 }
@@ -112,28 +95,34 @@ source resolve.nu
 source bisect.nu
 source build.nu
 
-let request = $env.DESVIO_ARGS | from json
-hide-env DESVIO_ARGS
-try {
-    configure
-    if $request.command == run {
-        run_tasks $request.options
-    } else {
+def desvio [action args] {
+    $env.DESVIO_ROOT = $env.PWD
+    $env.DESVIO_VERSION = '0.1.0'
+    try {
+        if $action in [build abort] and $args.0? in ['-h' '--help'] { usage $action; return }
+        if $action == abort and ($args | is-not-empty) { die "abort takes no arguments" }
+        let opts = if $action == build { build_options $args }
+        configure
+        if $action not-in [build abort] {
+            let cmd = $env.DESVIO_TASKS | get $action
+            if ($env.DESVIO_WORKTREE | path type) != dir { die "No worktree yet. Build it with nix run .#desvio-build first." }
+            cd $env.DESVIO_WORKTREE
+            exec $cmd.0 ...($cmd | skip) ...$args
+        }
         let lock = $env.DESVIO_STATE | path join build.lock
         acquire_lock $lock
         try {
-            if $request.command == abort { abort_merge } else { build $request.options }
+            if $action == abort { abort_merge } else { build $opts }
         } finally {
             rm -f ($lock | path join pid)
             ^rmdir $lock
         }
+    } catch {|err|
+        if ($err.msg | str starts-with '[desvio]') {
+            print -e $err.msg
+        } else {
+            print -e $err.rendered
+        }
+        exit ($err.exit_code? | default 1)
     }
-} catch {|err|
-    # Keep recovery commands copyable even on narrow terminals.
-    if ($err.msg | str starts-with '[desvio]') {
-        print -e $err.msg
-    } else {
-        print -e $err.rendered
-    }
-    exit ($err.exit_code? | default 1)
 }

@@ -17,9 +17,9 @@ def main [
     let port = $env.PASEO_REAL_PORT? | default '6767'
     let dev_port = $env.PASEO_FORK_DESKTOP_PORT? | default '6769'
     let cdp = $env.PASEO_FORK_CDP_PORT? | default '9333'
-    if not ($tree | path join packages/desktop | path exists) { die $"no Paseo build at ($tree) — run desvio build first" }
+    if not ($tree | path join packages/desktop | path exists) { die $"no Paseo build at ($tree) — run nix run .#desvio-build first" }
     if not (port_open $port) {
-        die $"no daemon on 127.0.0.1:($port). Start it with desvio run start --no-desktop.
+        die $"no daemon on 127.0.0.1:($port). Start it with nix run .#desvio-start -- --no-desktop.
   Enabling built-in daemon management would start a second, empty daemon."
     }
     $env.PASEO_DEV_ROOT = $tree | path join .dev/desktop-real-daemon

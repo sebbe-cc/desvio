@@ -31,18 +31,45 @@
         "aarch64-linux"
         "aarch64-darwin"
       ];
-      flake = { inherit flakeModule; };
-      modules = [ flakeModule ];
+      flake = {
+        inherit flakeModule;
+        templates.paseo = {
+          path = ./examples/paseo/template;
+          description = "Build and run Paseo Plus with Desvio";
+        };
+        templates.default = {
+          path = ./template;
+          description = "Configure a Desvio build with adios-flake";
+        };
+      };
       perSystem =
+        { pkgs, system, ... }:
+        let
+          src = nixpkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = nixpkgs.lib.fileset.unions [
+              ./lib
+              ./examples/paseo
+              ./tests
+            ];
+          };
+        in
         {
-          pkgs,
-          system,
-          self',
-          ...
-        }:
-        {
-          packages.default = self'.packages.desvio;
-          apps.default = self'.apps.desvio;
+          checks.runtime =
+            pkgs.runCommand "desvio-runtime-check"
+              {
+                nativeBuildInputs = [
+                  pkgs.nushell
+                  pkgs.git
+                  pkgs.gnugrep
+                ]
+                ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.procps;
+              }
+              ''
+                export HOME="$TMPDIR"
+                nu -n ${src}/tests/run.nu
+                touch "$out"
+              '';
           checks.module = import ./nix/check.nix { inherit inputs pkgs system; };
         };
     };

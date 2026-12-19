@@ -16,7 +16,7 @@ def --env setup_two_conflicts [] {
 it "a resolver that leaves markers in one file commits nothing"
 setup_two_conflicts
 
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] { "resolved" | save -f ($env.DESVIO_WORKTREE | path join file.txt) }'
+fixture_config --resolve {resolveConflict: '"resolved" | save -f ($env.DESVIO_WORKTREE | path join file.txt)'}
 manifest conflicting
 run_desvio build
 
@@ -28,7 +28,7 @@ assert_eq (^git -C $env.REPO rev-parse origin/main) (^git -C $env.REPO rev-parse
 
 it "a clean resolve is not mistaken for a failure"
 setup_two_conflicts
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both)
+fixture_config --resolve {resolveConflict: (resolver_keep_both)}
 manifest conflicting
 run_desvio build
 
@@ -38,11 +38,9 @@ assert_contains $env.OUT "auto-resolved" "and it is reported as auto-resolved"
 
 it "a resolver that deletes the conflicted file does not crash the check"
 setup_two_conflicts
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] {
-    for f in (gitw diff --name-only --diff-filter=U -z | nul_paths) {
+fixture_config --resolve {resolveConflict: 'for f in (gitw diff --name-only --diff-filter=U -z | nul_paths) {
         rm ($env.DESVIO_WORKTREE | path join $f)
-    }
-}'
+    }'}
 manifest conflicting
 run_desvio build
 

@@ -58,9 +58,9 @@ def main [
     let tree = $env.DESVIO_WORKTREE
     let cli = $tree | path join packages cli bin paseo
     if not ($tree | path join packages/server/dist/scripts/supervisor-entrypoint.js | path exists) {
-        die 'build tree is not built — run desvio build first'
+        die 'build tree is not built — run nix run .#desvio-build first'
     }
-    if (^test -x $cli | complete).exit_code != 0 { die $"no CLI at ($cli) — run desvio build first" }
+    if (^test -x $cli | complete).exit_code != 0 { die $"no CLI at ($cli) — run nix run .#desvio-build first" }
     let head = ^git -C $tree rev-parse --abbrev-ref HEAD | str trim
     if $head != $env.DESVIO_BRANCH { log $"build tree is on '($head)', expected '($env.DESVIO_BRANCH)' — starting it anyway" }
     let current = daemon_pid $env.PASEO_REAL_HOME
@@ -80,8 +80,9 @@ def main [
     }
     if not $no_desktop {
         log 'launching the desktop app against it'
-        exec ($env.DESVIO_CONFIG_FILE | path dirname | path join desktop.nu)
+        const desktop = path self desktop.nu
+        exec $nu.current-exe -n $desktop
     }
-    print $"Desktop skipped. Launch it with desvio run desktop.
+    print $"Desktop skipped. Launch it with nix run .#desvio-desktop.
 To return to the released app, stop the daemon on ($env.PASEO_REAL_HOME) and open Paseo."
 }

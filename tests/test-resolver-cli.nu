@@ -10,7 +10,7 @@ def --env setup_conflict [] {
 it "the resolver is invoked with the sandbox flags README promises"
 setup_conflict
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 run_desvio build
 
@@ -27,7 +27,7 @@ assert_argv "--permission-mode" acceptEdits "it runs in acceptEdits mode"
 it "--no-resolve wins even when the config enables the resolver"
 setup_conflict
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 assert_dies_with 'auto-resolution is off' build --no-resolve
 check ((open -r $env.CALL_LOG | is-empty)) "the resolver never ran"
@@ -35,7 +35,9 @@ check ((open -r $env.CALL_LOG | is-empty)) "the resolver never ran"
 it "the configured model and effort reach the binary"
 setup_conflict
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' '$env.DESVIO_RESOLVER_MODEL = "sonnet"' '$env.DESVIO_RESOLVER_EFFORT = "low"'
+fixture_config --resolve
+$env.DESVIO_RESOLVER_MODEL = "sonnet"
+$env.DESVIO_RESOLVER_EFFORT = "low"
 manifest conflicting
 run_desvio build
 
@@ -46,7 +48,7 @@ assert_argv "--effort" low "the configured effort is passed"
 it "a resolver that says RESOLVED but leaves markers does not pass"
 setup_conflict
 fake_claude giveup
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 run_desvio build
 
@@ -57,7 +59,7 @@ assert_not_contains $env.OUT "auto-resolved" "and does not claim a resolution"
 it "the transcript is written where the error message says it is"
 setup_conflict
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 run_desvio build
 
@@ -69,7 +71,7 @@ fixture_new
 topic_branch feature/nested file.txt "topic-line"
 upstream_commit file.txt "upstream-line" "base: third"
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest feature/nested
 run_desvio build
 
@@ -79,7 +81,7 @@ check ($"($env.BUILD)/state/resolve-feature-nested.log" | path exists) "the tran
 it "the prompt tells the resolver a conflict is often half of one change"
 setup_conflict
 fake_claude resolve
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 run_desvio build
 
@@ -90,7 +92,7 @@ assert_contains (open -r $env.ARGV_LOG | str trim --right) "RESOLVED-SUSPECT" "a
 it "a RESOLVED-SUSPECT verdict reaches the summary"
 setup_conflict
 fake_claude suspect
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest conflicting
 run_desvio build
 

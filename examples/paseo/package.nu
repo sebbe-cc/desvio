@@ -37,7 +37,7 @@ def build_bundle [tree name id version] {
         log $"stamping ($version)"
         stamp_version $manifests $pattern $version
         if $badge {
-            let helper = $env.DESVIO_CONFIG_FILE | path dirname | path join logo-plus
+            const helper = path self logo-plus
             ^$helper $tree
         }
         log '1/3 app deps (clean)'
@@ -73,12 +73,12 @@ def rename_bundle [packed bundle name id] {
     ^plutil -replace CFBundleIdentifier -string $"($id).helper.daemon" $plist
 }
 
-# Build an arm64 macOS app from the existing tree. Run desvio run install separately.
+# Build an arm64 macOS app from the existing tree. Run nix run .#desvio-install separately.
 def main [] {
     load_settings
     let tree = $env.DESVIO_WORKTREE
     let name = product_name
-    if ($tree | path type) != dir { die $"no build tree at ($tree) — run desvio build first" }
+    if ($tree | path type) != dir { die $"no build tree at ($tree) — run nix run .#desvio-build first" }
     if (^uname -m | str trim) != arm64 { die 'this script only builds the arm64 bundle' }
     cd $tree
     let slug = $name | str lowercase | str replace -ar '[^a-z0-9]+' '-' | str trim -c '-' | str replace -r '^paseo-' ''
@@ -105,5 +105,5 @@ def main [] {
     log $"built ($bundle)
        version:    ($version) \(upstream ($upstream)\)
        built from: (^git log -1 '--format=%h %s')
-Install with desvio run install, or run desvio build and desvio run package install next time."
+Install with nix run .#desvio-install, or run nix run .#desvio-build and nix run .#desvio-package && nix run .#desvio-install next time."
 }

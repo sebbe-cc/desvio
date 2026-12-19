@@ -89,13 +89,13 @@ assert_contains $env.OUT "dead manifest lines: alpha" "and that line really is d
 
 it "hooks run in order: preflight, install, seed, build, verify"
 setup
-fixture_config ...[
-    'def desvio_preflight [] { "preflight\n" | save -a ($env.DESVIO_STATE | path join order) }'
-    'def desvio_install [] { "install\n" | save -a ($env.DESVIO_STATE | path join order) }'
-    'def desvio_seed [] { "seed\n" | save -a ($env.DESVIO_STATE | path join order) }'
-    'def desvio_build [] { "build\n" | save -a ($env.DESVIO_STATE | path join order) }'
-    'def desvio_verify [] { "verify\n" | save -a ($env.DESVIO_STATE | path join order) }'
-]
+fixture_config {
+    preflight: '"preflight\n" | save -a ($env.DESVIO_STATE | path join order)'
+    install: '"install\n" | save -a ($env.DESVIO_STATE | path join order)'
+    seed: '"seed\n" | save -a ($env.DESVIO_STATE | path join order)'
+    build: '"build\n" | save -a ($env.DESVIO_STATE | path join order)'
+    verify: '"verify\n" | save -a ($env.DESVIO_STATE | path join order)'
+}
 manifest alpha
 run_desvio build
 
@@ -108,7 +108,7 @@ verify" (open -r ($env.BUILD | path join state order) | str trim --right) "all f
 
 it "a preflight that dies stops the build before anything is merged"
 setup
-fixture_config 'def desvio_preflight [] { die "a daemon is still running" }'
+fixture_config {preflight: 'die "a daemon is still running"'}
 manifest alpha
 run_desvio build
 
@@ -117,48 +117,48 @@ assert_eq "0" (^git -C $env.WORKTREE log --oneline --merges | lines | length) "n
 
 it "a failing gate fails the build"
 setup
-fixture_config 'def desvio_verify [] { exit 3 }'
+fixture_config {verify: 'exit 3'}
 manifest alpha
 run_desvio build
 
 assert_eq 3 $env.STATUS "the gate's exit status is the build's"
-assert_contains $env.OUT "gate: desvio_verify" "it says it ran the gate"
+assert_contains $env.OUT "gate: verify" "it says it ran the gate"
 assert_not_contains $env.OUT "is ready" "no green banner over a failed gate"
 
 it "a gate whose first command fails does not pass because its last one succeeded"
 setup
-fixture_config 'def desvio_verify [] { ^false; ^true }'
+fixture_config {verify: '^false; ^true'}
 manifest alpha
 run_desvio build
 
 check ($env.STATUS != 0) "the build fails"
 assert_not_contains $env.OUT "is ready" "and prints no green banner"
 
-it "a failing desvio_build fails the build and is attributed like a gate failure"
+it "a failing build fails the build and is attributed like a gate failure"
 setup
-fixture_config 'def desvio_build [] { exit 2 }'
+fixture_config {build: 'exit 2'}
 manifest alpha
 run_desvio build
 
 assert_eq 2 $env.STATUS "the hook's own exit status is the build's"
 assert_contains $env.OUT "the build failed" "the banner names it a build failure, not a gate failure"
-assert_contains $env.OUT "desvio_build exited 2" "and names the hook that failed"
+assert_contains $env.OUT "build exited 2" "and names the hook that failed"
 assert_not_contains $env.OUT "is ready" "no green banner over a failed build"
 
-it "a failing desvio_install is attributed the same way"
+it "a failing install is attributed the same way"
 setup
-fixture_config 'def desvio_install [] { exit 5 }'
+fixture_config {install: 'exit 5'}
 manifest alpha
 run_desvio build
 
 assert_eq 5 $env.STATUS "the hook's own exit status is the build's"
 assert_contains $env.OUT "install failed" "the banner names install, not the gate"
-assert_contains $env.OUT "desvio_install exited 5" "and names the hook that failed"
+assert_contains $env.OUT "install exited 5" "and names the hook that failed"
 assert_not_contains $env.OUT "is ready" "no green banner over a failed install"
 
 it "a build whose first command fails does not pass because its last one succeeded"
 setup
-fixture_config 'def desvio_build [] { ^false; ^true }'
+fixture_config {build: '^false; ^true'}
 manifest alpha
 run_desvio build
 
@@ -177,10 +177,10 @@ assert_contains $env.OUT "no gate configured" "and the summary records it"
 
 it "--assemble-only stops before install and gate"
 setup
-fixture_config ...[
-    'def desvio_install [] { "install\n" | save -a ($env.DESVIO_STATE | path join order) }'
-    'def desvio_verify [] { "verify\n" | save -a ($env.DESVIO_STATE | path join order) }'
-]
+fixture_config {
+    install: '"install\n" | save -a ($env.DESVIO_STATE | path join order)'
+    verify: '"verify\n" | save -a ($env.DESVIO_STATE | path join order)'
+}
 manifest alpha
 run_desvio build --assemble-only
 
@@ -198,7 +198,7 @@ def --env setup_conflict_plus_harmless [] {
 }
 setup_conflict_plus_harmless
 
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] { die "resolver failed" }'
+fixture_config --resolve {resolveConflict: 'die "resolver failed"'}
 manifest conflicting harmless
 run_desvio build --keep-going
 

@@ -2,23 +2,10 @@
 const root = path self .. | path expand
 
 def lint [] {
-    # Parse the library in the same scope as a user config. Hooks can refer to
-    # the public commands, and the rest of the library can refer to the hooks.
-    for config in [lib/desvio.conf.in examples/paseo/desvio.conf] {
-        [lib/common.nu $config lib/commands.nu]
-            | each {|f| $"source ($root | path join $f | to nuon)" }
-            | str join (char nl) | nu-check -d | ignore
-    }
-    let sources = [bin/desvio tests/run.nu tests/lib/claude.nu examples/paseo/logo-plus ...(glob tests/test-*.nu) ...(glob examples/paseo/*.nu)]
+    let sources = [lib/commands.nu tests/run.nu tests/lib/driver.nu tests/lib/claude.nu examples/paseo/logo-plus ...(glob tests/test-*.nu) ...(glob examples/paseo/*.nu)]
     for file in $sources {
         nu-check -d ($file | path expand) | ignore
-        if (^test -x $file | complete).exit_code != 0 { error make -u $"($file) is not executable" }
-    }
-    nu-check -d ($root | path join examples/paseo/paseo.conf) | ignore
-    for file in [desvio.conf paseo.conf manifest.txt README.md] {
-        if (^test -x (['examples/paseo' $file] | path join) | complete).exit_code == 0 {
-            error make -u $"($file) should not be executable"
-        }
+        if $file != 'lib/commands.nu' and (^test -x $file | complete).exit_code != 0 { error make -u $"($file) is not executable" }
     }
     print '  ok    Nushell syntax and file modes'
 }

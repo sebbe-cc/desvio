@@ -8,17 +8,17 @@ def check_running [dest tree home] {
     let pid = daemon_pid $home
     if $pid != null {
         let files = ^lsof -a -p $pid -d txt -Fn | complete
-        if $files.exit_code != 0 { die $"cannot check the daemon at pid ($pid). Stop it with desvio run stop first." }
+        if $files.exit_code != 0 { die $"cannot check the daemon at pid ($pid). Stop it with nix run .#desvio-stop first." }
         if $"($dest)/" in $files.stdout {
             die $"the daemon this app installed \(pid ($pid)\) is still running from ($dest).
-  Stop it before replacing the bundle with desvio run stop."
+  Stop it before replacing the bundle with nix run .#desvio-stop."
         }
     }
     let listener = (^lsof -nP -iTCP:6767 -sTCP:LISTEN -t | complete).stdout | lines | get -o 0
     if $listener != null {
         let cwd = paseo_daemon_cwd $listener
         if (serves_tree $cwd $tree) {
-            log $"a tree daemon \(pid ($listener)\) holds 6767. Stop it with desvio run stop."
+            log $"a tree daemon \(pid ($listener)\) holds 6767. Stop it with nix run .#desvio-stop."
         } else {
             log $"something already holds 6767 \(pid ($listener), cwd ($cwd | default -e unknown)\). The app needs that port."
         }
@@ -79,7 +79,7 @@ def main [] {
     let dest = $dir | path join $"($name).app"
     let bundle = $tree | path join packages/desktop/release/mac-arm64 $"($name).app"
     let data = $env.PASEO_USER_DATA? | default -e ($env.HOME | path join 'Library/Application Support/Paseo')
-    if ($bundle | path type) != dir { die $"no bundle at ($bundle). Build one first with desvio run package" }
+    if ($bundle | path type) != dir { die $"no bundle at ($bundle). Build one first with nix run .#desvio-package" }
     if ($dir | path type) != dir { die $"no such directory: ($dir) \(PASEO_APP_DEST\)" }
     let version = (^plutil -extract CFBundleShortVersionString raw ($bundle | path join Contents/Info.plist) | complete).stdout | str trim | default -e unknown
     check_running $dest $tree $env.PASEO_REAL_HOME
@@ -92,5 +92,5 @@ Both will manage their own daemon and keep it running after you quit."
     pin_settings $data
     log $"installed ($dest), version ($version)"
     print $"Launch it with open -n \"($dest)\".
-Run one bundle at a time. The app starts its own daemon on port 6767, so leave desvio run start off."
+Run one bundle at a time. The app starts its own daemon on port 6767, so leave nix run .#desvio-start off."
 }

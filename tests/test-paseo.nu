@@ -5,8 +5,7 @@ source lib/harness.nu
 fixture_new
 fixture_config
 let example = $root | path join examples paseo
-cp -r ($example | path join lib) $env.BUILD
-for file in [install.nu paseo.conf] { cp ($example | path join $file) $env.BUILD }
+$env.TEST_TASKS = {install: [$nu.current-exe -n ($example | path join install.nu)]} | to json -r
 $env.PASEO_APP_DEST = $env.TEST_TMP | path join Applications
 $env.PASEO_USER_DATA = $env.TEST_TMP | path join 'User Data'
 $env.PASEO_REAL_HOME = $env.TEST_TMP | path join daemon
@@ -19,19 +18,19 @@ mkdir $dest $env.PASEO_USER_DATA ($executable | path dirname) fakebin
 touch ($dest | path join old) $executable
 let previous = {version: 2 settings: {custom: true daemon: {extra: 3}}}
 $previous | to json | save -r $settings
-"#!/usr/bin/env -S nu -n\ndef --wrapped main [...args: string] { print '1.0.0' }" | save fakebin/plutil
-"#!/usr/bin/env -S nu -n\ndef --wrapped main [...args: string] { exit 1 }" | save fakebin/lsof
+$"#!($nu.current-exe) -n\ndef --wrapped main [...args: string] { print '1.0.0' }" | save fakebin/plutil
+$"#!($nu.current-exe) -n\ndef --wrapped main [...args: string] { exit 1 }" | save fakebin/lsof
 ^chmod +x fakebin/plutil fakebin/lsof
 $env.PATH = $env.PATH | prepend ($env.TEST_TMP | path join fakebin)
 
 it "a broken staged bundle preserves the installed app and its settings"
-assert_dies_with 'staged bundle has no executable' run install
+assert_dies_with 'staged bundle has no executable' install
 check ($dest | path join old | path exists) "the previous bundle is still installed"
 check ((open $settings) == $previous) "settings are untouched"
 
 it "a successful install replaces the app and updates only the relevant settings"
 ^chmod +x $executable
-run_desvio run install
+run_desvio install
 assert_eq 0 $env.STATUS "the installer completed"
 check ($dest | path join Contents/MacOS/Paseo | path exists) "the executable was installed"
 check (not ($dest | path join old | path exists)) "the old bundle was replaced"
@@ -42,5 +41,5 @@ check ((open -r $"($settings).bak" | from json) == $previous) "the previous sett
 
 it "the product name must be a single safe path component"
 $env.PASEO_PRODUCT_NAME = '../bad'
-assert_dies_with 'invalid PASEO_PRODUCT_NAME' run install
+assert_dies_with 'invalid PASEO_PRODUCT_NAME' install
 finish

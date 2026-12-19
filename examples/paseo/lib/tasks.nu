@@ -4,20 +4,11 @@ def die [message] { error make -u $"[paseo] ERROR: ($message)" }
 def log [message] { print $"[paseo] ($message)" }
 
 def --env load_settings [] {
-    if ($env.DESVIO_WORKTREE? | is-empty) { die "run this task with desvio run" }
-    let dir = $env.DESVIO_CONFIG_FILE | path dirname
-    let file = $env.PASEO_CONF? | default ($dir | path join paseo.conf)
-    if ($file | path exists) {
-        let program = 'source ' + ($file | path expand | to nuon) + '
-            let other = $env | columns | where {|key| $key !~ "^PASEO_" }
-            $env | reject ...$other | to json -r'
-        load-env (^$nu.current-exe -n -c $program | from json)
-    }
     $env.PASEO_REAL_HOME = $env.PASEO_REAL_HOME? | default -e ($env.HOME | path join .paseo)
 }
 
 def product_name [] {
-    let name = $env.PASEO_PRODUCT_NAME? | default Paseo
+    let name = $env.PASEO_PRODUCT_NAME? | default "Paseo Plus"
     # This name becomes the target of recursive bundle replacement.
     if $name =~ '^$|^\.$|^-|/|\.\.' { die $"invalid PASEO_PRODUCT_NAME: '($name)'" }
     $name

@@ -6,8 +6,6 @@ state/
 daemon.pid
 desvio.conf
 manifest.txt
-!examples/**/desvio.conf
-!examples/**/manifest.txt
 .DS_Store
 
 # Scratch state from AI tooling run against this repo (codex session ids, etc).

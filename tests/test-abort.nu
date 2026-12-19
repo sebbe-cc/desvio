@@ -34,10 +34,10 @@ assert_not_contains $env.OUT "a merge is in progress" "the guard has nothing to 
 
 it "the conflict that stops a build points at abort"
 conflicted
-assert_contains $env.OUT "desvio abort" "conflict_death offers it"
+assert_contains $env.OUT "nix run .#desvio-abort" "conflict_death offers it"
 
 run_desvio build
-assert_contains $env.OUT "desvio abort" "and so does the guard on the next build"
+assert_contains $env.OUT "nix run .#desvio-abort" "and so does the guard on the next build"
 
 it "abort with nothing in progress is a no-op, not an error"
 fixture_new
@@ -66,7 +66,7 @@ topic_branch alpha file.txt "alpha-line"
 fixture_config
 manifest alpha
 run_desvio build
-('$env.DESVIO_WORKTREE = ' + ($env.REPO | to nuon)) | save -a $env.DESVIO_CONFIG
+$env.DESVIO_WORKTREE = $env.REPO
 
 assert_dies_with "points at the upstream checkout itself" abort
 

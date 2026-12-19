@@ -11,7 +11,7 @@ def --env setup_conflict [] {
 it "a resolver that MOVES a topic ref stops the build and hands you the undo"
 setup_conflict
 let victim_before = (^git -C $env.REPO rev-parse victim)
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] { gitr update-ref refs/heads/victim (gitr rev-parse refs/heads/conflicting); die "resolver failed" }'
+fixture_config --resolve {resolveConflict: 'gitr update-ref refs/heads/victim (gitr rev-parse refs/heads/conflicting); die "resolver failed"'}
 manifest conflicting
 run_desvio build
 
@@ -23,7 +23,7 @@ assert_contains $env.OUT $"update-ref refs/heads/victim ($victim_before)" "it pr
 it "a resolver that DELETES a topic ref stops the build and hands you the undo"
 setup_conflict
 let victim_before = (^git -C $env.REPO rev-parse victim)
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] { gitr update-ref -d refs/heads/victim; die "resolver failed" }'
+fixture_config --resolve {resolveConflict: 'gitr update-ref -d refs/heads/victim; die "resolver failed"'}
 manifest conflicting
 run_desvio build
 
@@ -33,7 +33,7 @@ assert_contains $env.OUT $"update-ref refs/heads/victim ($victim_before)" "it pr
 
 it "a resolver that CREATES a branch is allowed through with a warning"
 setup_conflict
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both 'gitr branch newcomer refs/heads/conflicting')
+fixture_config --resolve {resolveConflict: (resolver_keep_both 'gitr branch newcomer refs/heads/conflicting')}
 manifest conflicting
 run_desvio build
 
@@ -44,7 +44,7 @@ assert_not_contains $env.OUT "the resolver moved local branches" "but does not t
 it "a full build over a conflict leaves every topic OID byte-identical"
 setup_conflict
 let before = refs_of_topics
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both)
+fixture_config --resolve {resolveConflict: (resolver_keep_both)}
 manifest conflicting victim
 run_desvio build
 

@@ -9,7 +9,7 @@ def --env setup_spaced_conflict [] {
 
 it "a conflict in a file with a space in its name resolves and builds"
 setup_spaced_conflict
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both)
+fixture_config --resolve {resolveConflict: (resolver_keep_both)}
 manifest conflicting
 run_desvio build
 
@@ -20,7 +20,7 @@ assert_contains (open -r $"($env.WORKTREE)/my file.txt" | str trim --right) "ups
 
 it "conflict markers in a spaced filename are still caught"
 setup_spaced_conflict
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] {}'
+fixture_config --resolve {resolveConflict: ''}
 manifest conflicting
 run_desvio build
 
@@ -30,7 +30,7 @@ assert_contains $env.OUT "my file.txt" "and names the file"
 
 it "a resolver that edits a file outside the conflict set is stopped"
 setup_spaced_conflict
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both '"sneaky\n" | save -a ($env.DESVIO_WORKTREE | path join shared.txt)')
+fixture_config --resolve {resolveConflict: (resolver_keep_both '"sneaky\n" | save -a ($env.DESVIO_WORKTREE | path join shared.txt)')}
 manifest conflicting
 run_desvio build
 

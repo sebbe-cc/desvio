@@ -44,7 +44,8 @@ check (not ($"($env.WORKTREE)/stray.txt" | path exists)) "the stray file is clea
 it "DESVIO_CLEAN_KEEP preserves what it names"
 fixture_new
 topic_branch alpha file.txt "alpha-line"
-fixture_config '$env.DESVIO_CLEAN_KEEP = "-e node_modules -e dist"'
+fixture_config
+$env.DESVIO_CLEAN_KEEP = "-e node_modules -e dist"
 manifest alpha
 run_desvio build
 
@@ -63,7 +64,7 @@ fixture_new
 topic_branch alpha file.txt "alpha-line"
 fixture_config
 manifest alpha
-('$env.DESVIO_WORKTREE = ' + ($env.REPO | to nuon)) | save -a $env.DESVIO_CONFIG
+$env.DESVIO_WORKTREE = $env.REPO
 repo_append file.txt "precious-uncommitted-work"
 
 run_desvio build
@@ -76,7 +77,7 @@ topic_branch alpha file.txt "alpha-line"
 fixture_config
 manifest alpha
 ^git -C $env.REPO worktree add -q -b other $"($env.TEST_TMP)/other" origin/main
-('$env.DESVIO_WORKTREE = ' + ($"($env.TEST_TMP)/other" | to nuon)) | save -a $env.DESVIO_CONFIG
+$env.DESVIO_WORKTREE = $"($env.TEST_TMP)/other"
 "work-in-progress\n" | save -f $"($env.TEST_TMP)/other/file.txt"
 
 run_desvio build
@@ -123,7 +124,7 @@ it "a config pointing at a non-checkout is rejected"
 fixture_new
 fixture_config
 manifest
-'$env.DESVIO_REPO = "../not-a-repo"' | save -a $env.DESVIO_CONFIG
+$env.DESVIO_REPO = "../not-a-repo"
 mkdir $"($env.TEST_TMP)/not-a-repo"
 assert_dies_with "not a git checkout" build
 
@@ -132,21 +133,18 @@ fixture_new
 fixture_config
 manifest
 ln -s $env.BUILD $"($env.TEST_TMP)/link"
+$env.BUILD = $"($env.TEST_TMP)/link"
 
-run_desvio --config $"($env.TEST_TMP)/link/desvio.conf" build
+run_desvio build
 assert_eq 0 $env.STATUS "the first build works"
-run_desvio --config $"($env.TEST_TMP)/link/desvio.conf" build
+run_desvio build
 assert_eq 0 $env.STATUS "and so does the second"
 assert_contains $env.OUT ($env.BUILD | path expand | path join build-tree) "the worktree is named by its resolved path"
 
-it "no config at all explains where it looked"
+it "an unset checkout is refused"
 fixture_new
-$env.BUILD = $"($env.TEST_TMP)/empty"
-mkdir $env.BUILD
-hide-env -i DESVIO_CONFIG
-cd $env.BUILD
-assert_dies_with "no desvio.conf found" build
-run_desvio build
-assert_contains $env.OUT "desvio init" "and suggests init"
+fixture_config
+hide-env DESVIO_REPO
+assert_dies_with "config.desvio.repo" build
 
 finish

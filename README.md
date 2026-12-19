@@ -10,74 +10,49 @@ Your topic branches are never written to.
 
 *Paseo* is Spanish for a walk. A *desvío* is the detour you take on the way.
 
-## Install
-
-```nu
-git clone https://github.com/cleiter/desvio.git
-mkdir ~/.local/bin
-^ln -s ($env.PWD | path join desvio bin desvio) ~/.local/bin/desvio
-```
-
-No root needed. If `~/.local/bin` is not already on your `PATH`, add it to your shell profile:
-
-```nu
-$env.PATH = $env.PATH | prepend ($env.HOME | path join .local bin)
-```
-
-Install [Nushell](https://www.nushell.sh/) and Git on macOS or Linux. The executable runs `nu -n`, so you can keep your usual login shell. Automatic conflict resolution also needs [Claude Code](https://claude.com/claude-code) on your `PATH`.
-
-### Nix and adios-flake
-
-From a Desvio checkout, `nix run . -- --help` runs the CLI and `nix build` produces `result/bin/desvio`. The package includes Nushell and Git. Supply Claude Code and any tools your hooks use on `PATH`.
-
-To configure Desvio in another [adios-flake](https://github.com/Mic92/adios-flake) project, include `inputs.desvio.flakeModule` and set `config.desvio`.
-
-```nix
-{
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    adios-flake.url = "github:Mic92/adios-flake";
-    desvio.url = "git+https://source.tanstack.com/@sebbe-cc/desvio.git";
-    desvio.inputs.nixpkgs.follows = "nixpkgs";
-    desvio.inputs.adios-flake.follows = "adios-flake";
-  };
-
-  outputs = inputs@{ self, adios-flake, ... }:
-    adios-flake.lib.mkFlake {
-      inherit inputs self;
-      systems = [ "x86_64-linux" "aarch64-darwin" ];
-      modules = [ inputs.desvio.flakeModule ];
-      config.desvio = {
-        repo = "../myproject";
-        branch = "my-build";
-        manifest = ./manifest.txt;
-        autoResolve = false;
-        extraConfig = ''
-          def desvio_verify [] { in_tree npm test }
-        '';
-      };
-    };
-}
-```
-
-Run `nix run .#desvio -- build` from your build directory. Use a string for the live checkout (`repo`). The generated config resolves relative paths and looks for tasks in the directory where you invoke Desvio. This keeps `build-tree` and `state` writable. A Nix path like `./manifest.txt` pins the manifest in the store. Omit `manifest` to read the live `manifest.txt` instead.
-
-The [configuration variables](#configuration) map to camelCase keys, so `DESVIO_RESOLVER_EFFORT` becomes `resolverEffort`. Use booleans for `autoResolve` and `interactive`, and a boolean or `"ask"` for `bisectGate`. Put trusted Nushell hooks in `extraConfig`. Keep secrets out of the generated config, which you can inspect with `nix build .#desvio-config`.
-
-The module adds `packages.desvio` and `apps.desvio` per system. Without settings it uses the usual config lookup. With settings, `--config` and `DESVIO_CONFIG` still override the generated file.
-
 ## Quick start
 
-```nu
-mkdir ~/.myproject-build
-cd ~/.myproject-build
-desvio init ~/src/myproject     # writes desvio.conf and manifest.txt
-^$env.EDITOR manifest.txt            # one branch name per line
-^$env.EDITOR desvio.conf             # what to install, build and verify
-desvio build
+Use Nix with flakes enabled on Linux or Apple Silicon macOS. Create a build directory outside the checkout you want to assemble. Keeping the flake in Git lets Nix ignore the mutable worktree and state directory.
+
+```sh
+git init my-build
+cd my-build
+nix flake init -t 'git+https://source.tanstack.com/@sebbe-cc/desvio.git'
+git add flake.nix .gitignore
 ```
 
-Every run does the same thing: fetch upstream, recreate the integration branch from the base commit, merge each manifest branch in order, install, build, verify, and print what you got.
+Edit `flake.nix`. Set `repo` to your checkout, pick a **disposable** branch, and adapt the npm commands to your project. Run `nix run .#desvio-build` from this directory. The first run writes `flake.lock`. Keep it with the flake.
+
+For an existing [adios-flake](https://github.com/Mic92/adios-flake) project, add the `desvio` input from the [starter flake](template/flake.nix) and include the module in `mkFlake`.
+
+```nix
+modules = [ inputs.desvio.flakeModule ];
+config.desvio = {
+  repo = "../myproject";
+  branch = "my-build";
+  manifest = [
+    "my-private-tweak # keep locally"
+    "origin/pull/3206/head"
+  ];
+  autoResolve = false;
+  runtimeInputs = { pkgs, ... }: [ pkgs.nodejs ];
+  hooks.install = _: [ "npm" "ci" ];
+  hooks.verify = _: [ "npm" "test" ];
+  tasks.start = _: [ "npm" "start" "--" ];
+};
+```
+
+```sh
+nix run .#desvio-build
+nix run .#desvio-start -- --port 8080
+nix run .#desvio-abort
+```
+
+Nix evaluates the functions and packages the commands. Only running the apps touches the live checkout. Nix supplies Git and the private Nushell runtime. The built-in conflict resolver also needs Claude Code on `PATH` when enabled.
+
+**Migrating an existing build** — keep the worktree and state directory. Move your settings and hooks from `desvio.conf` or `extraConfig` into `config.desvio`. To keep an existing manifest, set `manifest = "manifest.txt";`. Each task now has a named Nix app. The standalone CLI, config discovery and automatic scanning for task scripts have been removed.
+
+Each build follows the same steps. Desvio fetches upstream, recreates the integration branch from the base commit, merges each manifest branch in order, runs the configured hooks and prints a summary.
 
 ```
 ────────────────────────────────────────────────────────────────────
@@ -103,7 +78,7 @@ Every run does the same thing: fetch upstream, recreate the integration branch f
  built as
    paseo-plus     a56070fc1
                   /Users/me/.myproject-build/build-tree
-                  gate passed: desvio_verify
+                  gate passed: verify
 ────────────────────────────────────────────────────────────────────
 ```
 
@@ -115,7 +90,7 @@ The integration branch is disposable. desvio recreates it from the base on every
 
 ## The manifest
 
-One branch per line, merged top to bottom. Anything after `#` is a comment, and a comment at the end of a line is printed back to you in the summary — make it the reason the line still exists.
+Put branches in `config.desvio.manifest` in merge order. Each list item corresponds to one line in the text format below. Desvio prints comments after `#` in the summary, so use them to record why each line still exists.
 
 ```
 my-private-tweak            # never upstreaming this
@@ -173,19 +148,19 @@ Remote-tracking refs are deliberately outside that snapshot, and lose nothing by
 
 desvio does not run that `update-ref` itself, on purpose. It cannot tell a misbehaving resolver from a commit you made in another worktree while the agent was thinking, and rewinding the second one would destroy real work. It stops, shows you the before and after OIDs, and lets you decide.
 
-Turn it off with `desvio build --no-resolve` and resolve by hand; rerere records your resolution the same way. Replace it by defining `desvio_resolve_conflict` in the config.
+Turn it off with `nix run .#desvio-build -- --no-resolve` and resolve by hand; rerere records your resolution the same way. Replace it by defining `hooks.resolveConflict` in the config.
 
 ### Giving up on a branch
 
-A conflict is left in the build tree on purpose: resolving it there and committing is what teaches rerere the resolution, and every build after that replays it for free. When you would rather not — the branch is stale, you will rebase it tomorrow — `desvio abort` throws the half-finished merge away without your having to enter the tree:
+A conflict is left in the build tree on purpose: resolving it there and committing is what teaches rerere the resolution, and every build after that replays it for free. When you would rather not — the branch is stale, you will rebase it tomorrow — `nix run .#desvio-abort` throws the half-finished merge away without your having to enter the tree:
 
-```nu
-desvio abort                     # the build tree goes back to the last merge that worked
-^$env.EDITOR manifest.txt             # comment the branch out, or rebase it
-desvio build
+```sh
+nix run .#desvio-abort                     # the build tree goes back to the last merge that worked
+# Comment the branch out of config.desvio.manifest or rebase it.
+nix run .#desvio-build
 ```
 
-It touches nothing else: not your topic branches, not the manifest, not what rerere has recorded. With no merge in progress it says so and exits 0, so it is safe to run without looking first. To resolve the conflict again from scratch because the *recorded* resolution is the problem, use `desvio build --forget <branch>` instead.
+It touches nothing else: not your topic branches, not the manifest, not what rerere has recorded. With no merge in progress it says so and exits 0, so it is safe to run without looking first. To resolve the conflict again from scratch because the *recorded* resolution is the problem, use `nix run .#desvio-build -- --forget <branch>` instead.
 
 ### The conflicts rerere will not record
 
@@ -204,11 +179,11 @@ So desvio classifies every unmerged path first, from one `git ls-files -u` read 
 
 The question is one bit — *after this merge, does anything still need this file?* — and it is asked on its own, read-only: `Read`, `Grep` and `Glob`, with `Bash`, `Edit` and `Write` denied, and the working tree fingerprinted before and after so an agent that edits anything while answering stops the build. desvio runs the `git rm` itself; the agent has no shell and never touches the index. The reply must end with `DELETE` or `KEEP` alone on its last line, or the build stops.
 
-The answer is then written to `state/decisions/`, keyed on the **path, the class and the two blob OIDs** — never on the topic's commit — so it survives a rebase or a base bump exactly as a rerere entry does, and replays with no agent call at all. `desvio build --forget <branch>` clears both caches for that branch, git's and desvio's.
+The answer is then written to `state/decisions/`, keyed on the **path, the class and the two blob OIDs** — never on the topic's commit — so it survives a rebase or a base bump exactly as a rerere entry does, and replays with no agent call at all. `nix run .#desvio-build -- --forget <branch>` clears both caches for that branch, git's and desvio's.
 
 Deletions are decided and staged *before* the marker resolver runs, so that resolver only ever sees genuine marker conflicts.
 
-Define `desvio_resolve_deletion` in the config to answer the question yourself.
+Define `hooks.resolveDeletion` in the config to answer the question yourself.
 
 ## What it writes to your checkout
 
@@ -230,13 +205,13 @@ Assembly tells you nothing about whether the result works. Two branches that nev
 
 A real one, from the build this tool came out of. Upstream started validating persisted settings against a strict schema. A branch added a new setting. Neither edit touched the other's lines, so the merge was clean — and the app then discarded every user preference on load, silently, with the symptom appearing as "the theme dropdown does nothing". Nothing in the merge could have caught it. A typecheck caught it one line later, in a different file.
 
-So `desvio_verify` is not optional decoration. Make it the strictest check you are willing to wait for. desvio warns on every build that has no gate.
+So `hooks.verify` is not optional decoration. Make it the strictest check you are willing to wait for. desvio warns on every build that has no gate.
 
-The gate starts before `desvio_verify` runs, too. A tree that will not even build has failed it as surely as one that fails typecheck — upstream renames a function, a branch merges cleanly because it touches a different part of the same file, and adds a call to the old name. No conflict, no marker, nothing for the resolver to flag; just `desvio_build` failing twenty branches deep. desvio catches that the same way it catches a failing `desvio_verify`: the build stops, says which hook failed, and offers to find out which branch did it.
+The gate starts before `hooks.verify` runs, too. A tree that will not even build has failed it as surely as one that fails typecheck — upstream renames a function, a branch merges cleanly because it touches a different part of the same file, and adds a call to the old name. No conflict, no marker, nothing for the resolver to flag; just `hooks.build` failing twenty branches deep. desvio catches that the same way it catches a failing `hooks.verify`: the build stops, says which hook failed, and offers to find out which branch did it.
 
 ## Which branch broke the gate?
 
-A gate failure names a file. It does not name a branch, and the branch is what you need — with sixteen manifest lines, four merges stacked above the culprit, and an error in a file none of them appear to touch, "which of mine did this" can cost more than the fix. The same is true when it is `desvio_build` that failed rather than `desvio_verify` — the branch you need is found the same way either time.
+A gate failure names a file. It does not name a branch, and the branch is what you need — with sixteen manifest lines, four merges stacked above the culprit, and an error in a file none of them appear to touch, "which of mine did this" can cost more than the fix. The same is true when it is `hooks.build` that failed rather than `hooks.verify` — the branch you need is found the same way either time.
 
 Two things answer it, cheapest first.
 
@@ -252,9 +227,9 @@ So the resolver is asked to read each conflicted file end to end afterwards, and
        state/resolve-markdown-skill-commands.log
 ```
 
-That mark is a lead, not a verdict — the gate still decides. `DESVIO_SUSPECT=fail` stops at the merge instead, for when you would rather not wait for the gate to confirm it.
+That mark is a lead, not a verdict — the gate still decides. `suspect = "fail"` stops at the merge instead, for when you would rather not wait for the gate to confirm it.
 
-**A bisect.** The integration branch is a straight chain of merge commits, one per manifest branch, in order. So the question is answerable by re-running the gate over that chain — and when the gate fails on a terminal, desvio offers to (the same offer follows a `desvio_build` failure, not only `desvio_verify`):
+**A bisect.** The integration branch is a straight chain of merge commits, one per manifest branch, in order. So the question is answerable by re-running the gate over that chain — and when the gate fails on a terminal, desvio offers to (the same offer follows a `hooks.build` failure, not only `hooks.verify`):
 
 ```
  A bisect re-runs the gate over the merge chain — about 5 more
@@ -265,16 +240,18 @@ That mark is a lead, not a verdict — the gate still decides. `DESVIO_SUSPECT=f
 
 It binary-searches for the first merge where the gate breaks, then spends one more probe merging that branch onto the plain base alone — because "broken against upstream" and "broken against the branches above it" want opposite fixes, and it should not guess between them. It ends by naming the branch, its manifest line, and the command to rebase it.
 
-The question comes *after* the failure is already on screen, so answering no costs nothing but the keystroke — and it is only ever asked when there is someone to ask. A build with its output piped, in CI, or in a cron job has no terminal, never stalls, and prints the command instead. `desvio build --bisect-gate` answers yes up front for those runs, `--no-bisect-gate` answers no, and `DESVIO_BISECT_GATE` pins either answer in the config.
+The question comes *after* the failure is already on screen, so answering no costs nothing but the keystroke — and it is only ever asked when there is someone to ask. A build with its output piped, in CI, or in a cron job has no terminal, never stalls, and prints the command instead. `nix run .#desvio-build -- --bisect-gate` answers yes up front for those runs, `--no-bisect-gate` answers no, and `bisectGate` pins either answer in the config.
 
-Define `desvio_verify_quick` — the fast half of your gate — and the probes use that instead:
+Use `hooks.verifyQuick` to run a faster check during probes.
 
-```nu
-def desvio_verify [] {
-    in_tree npm run typecheck
-    in_tree npm run lint
-}
-def desvio_verify_quick [] { in_tree npm run typecheck }
+```nix
+config.desvio.hooks = {
+  verify = _: ''
+    npm run typecheck
+    npm run lint
+  '';
+  verifyQuick = _: [ "npm" "run" "typecheck" ];
+};
 ```
 
 If the quick hook does not reproduce the failure, desvio says so and refuses to bisect rather than name whichever branch the search happened to stop on. It refuses in three other cases too, for the same reason: when the base itself fails the gate (upstream, not you), when nothing fails on a second run (a gate that will not fail twice cannot be bisected), and it reports a break that needs two branches as a combination rather than accusing one of them.
@@ -283,131 +260,84 @@ The tree is left exactly as it failed, including after Ctrl-C. Look at it there 
 
 ## Configuration
 
-**Existing Bash configs need a one-time conversion.** Keep `manifest.txt` and your state directory. In `desvio.conf`, set variables with `$env.` and write hooks as Nushell commands. Run `desvio init` in a fresh directory for a full example.
+Set these options under `config.desvio`. Use strings for live paths. Relative paths start in the directory where you run the app. A Nix path such as `./manifest.txt` puts a copy in the store.
 
-```nu
-$env.DESVIO_REPO = $env.HOME | path join src myproject
-$env.DESVIO_BRANCH = "my-build"
-$env.DESVIO_AUTO_RESOLVE = 0
-
-def desvio_verify [] { in_tree npm test }
-```
-
-Desvio sources this file as Nushell code with your privileges. Only use configs you trust. Paths are relative to the config file. Lookup order is `--config <file>`, `$env.DESVIO_CONFIG`, `./desvio.conf`, then `$env.DESVIO_HOME/desvio.conf`. The default home is `~/.desvio`.
-
-Each install, seed, build and verification hook runs in a separate Nu process. Bisect runs the sequence in one process per probe. These processes source the config again, so keep side effects inside hooks. A failing external command stops the hook. Use `die "reason"` or `exit 3` to fail a gate explicitly. A Nushell `return 3` just returns a value.
-
-| Variable | Default | |
+| Option | Default | Purpose |
 |---|---|---|
-| `DESVIO_REPO` | — | your checkout of the upstream project. Required. |
-| `DESVIO_BRANCH` | `desvio` | the disposable integration branch |
-| `DESVIO_NAME` | `$DESVIO_BRANCH` | what the summary calls your build |
-| `DESVIO_BASE` | the remote's own `HEAD` | what to build on |
-| `DESVIO_REMOTE` | `origin` | |
-| `DESVIO_WORKTREE` | `build-tree` | where the build tree lives |
-| `DESVIO_MANIFEST` | `manifest.txt` | |
-| `DESVIO_STATE` | `state` | logs and stamps |
-| `DESVIO_CLEAN_KEEP` | — | extra `git clean` args, e.g. `-e node_modules` |
-| `DESVIO_AUTO_RESOLVE` | `1` | |
-| `DESVIO_RESOLVER_MODEL` | `opus` | |
-| `DESVIO_RESOLVER_EFFORT` | `high` | one conflict costs one agent call and rerere then replays it forever, so buy the thinking |
-| `DESVIO_SUSPECT` | `warn` | `fail` to stop the build when the resolver flags its own resolution |
-| `DESVIO_BISECT_GATE` | `ask` | what to do when the gate fails: `ask` on a terminal and print the command otherwise, `1` always bisect, `0` never |
-| `DESVIO_INTERACTIVE` | auto | `0` never ask questions, `1` ask and read the answer from stdin. Detected from the terminal otherwise |
+| `repo` | required | Existing Git checkout |
+| `branch` | `"desvio"` | Integration branch, reset on each build |
+| `name` | `branch` | Display name |
+| `base` | remote HEAD | Base commit, tag or branch |
+| `remote` | `"origin"` | Primary remote |
+| `worktree` | `"build-tree"` | Disposable worktree |
+| `state` | `"state"` | Logs, stamps, decisions and build lock |
+| `manifest` | `[ ]` | Ordered list of strings, Nix path or live filename |
+| `cleanKeep` | `""` | Extra `git clean` arguments such as `"-e node_modules"` |
+| `autoResolve` | `true` | Enable automatic resolution, including custom resolvers |
+| `resolverModel` | `"opus"` | Claude model |
+| `resolverEffort` | `"high"` | Claude effort |
+| `suspect` | `"warn"` | `"fail"` stops on a flagged resolution |
+| `bisectGate` | `"ask"` | Set `true` or `false` to always or never bisect |
+| `interactive` | terminal detection | Set `true` to read stdin or `false` to suppress prompts |
+| `runtimeInputs` | no extras | Function returning packages to add to `PATH` |
 
-Hooks, all optional, called in this order. `desvio_install`, `desvio_seed`, `desvio_build` and `desvio_verify` are all caught and attributed the same way — a failure in any of them prints the banner, gets a bisect offer, and (with `--bisect-gate`) names the branch:
+### Hooks and tasks
 
-| Hook | |
+Each hook or task is a Nix function. It receives `{ pkgs, lib, system, config }` for the current system, where `config` contains the supplied Desvio options. Use `_:` if the command needs none of these. The function can return an argument list, an executable Nix package or path, or a string of Bash commands. Strings run with `set -euo pipefail`. Use a list to pass arguments literally.
+
+```nix
+config.desvio.hooks = {
+  install = _: [ "npm" "ci" ];
+  build = _: "npm run build";
+  verify = { pkgs, ... }: pkgs.writeShellApplication {
+    name = "check-project";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      npm run typecheck
+      npm run lint
+    '';
+  };
+};
+```
+
+Commands run in the worktree. They receive absolute paths in `DESVIO_ROOT` (the launch directory), `DESVIO_REPO`, `DESVIO_WORKTREE`, `DESVIO_MANIFEST` and `DESVIO_STATE`, plus `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE` and `DESVIO_REMOTE`. Read these at runtime. Nix evaluates hook functions before any fetch or merge. Treat commands as trusted code and keep secrets out of the Nix store.
+
+| Hook | When it runs |
 |---|---|
-| `desvio_preflight` | refuse to build when it would not be safe — a server still running against the tree, a watcher holding files |
-| `desvio_install` | dependencies |
-| `desvio_seed` | anything generated that the gate needs and git ignores |
-| `desvio_build` | compile |
-| `desvio_verify` | **the gate** |
-| `desvio_verify_quick` | the fast half of the gate, used only by a bisect. If it does not reproduce a failure, desvio refuses to bisect rather than guess |
-| `desvio_next_steps` | printed under the summary |
-| `desvio_resolve_conflict` | replace the built-in resolver. Takes `[topic subject]`. Raise an error if resolution fails. Use `def --env` to set `$env.RESOLVER_SUSPECT` to one line when it cleared every marker but believes the result is still broken |
-| `desvio_resolve_deletion` | answer a delete/modify conflict, which has no markers. Takes `[topic subject path class]`, where class is `deleted-by-them` or `deleted-by-us`, and uses `def --env` to set `$env.DELETION_VERDICT` to `delete`, `keep`, or `handled` if it settled the index itself — desvio caches nothing it did not decide. Without this hook, a config that defines only `desvio_resolve_conflict` is given the merge and believed by the state of the index rather than by its return code |
+| `preflight` | Before resetting or cleaning an existing tree. Exit nonzero to stop. |
+| `install` | Install dependencies after assembly |
+| `seed` | Supply ignored or generated files |
+| `build` | Compile the project |
+| `verify` | Check the result |
+| `verifyQuick` | Replace `verify` during bisect probes |
+| `nextSteps` | Print instructions after a successful build |
+| `resolveConflict` | Resolve conflicted files. Receives the topic and subject. Leave stdout empty on success or print a concern to flag the resolution. |
+| `resolveDeletion` | Receives the topic, subject, path and class (`deleted-by-them` or `deleted-by-us`). Print `delete`, `keep` or `handled`. Use `handled` only after settling the index yourself. |
 
-Inside a hook you have `log`, `warn`, `die`, `in_tree <cmd...>`, `gitw`/`gitr`, and `stamp_changed`/`stamp_write` for skipping work when nothing moved:
+All hooks are optional. A failing install, seed, build or verification command stops the sequence, preserves its exit status and offers a bisect. Write resolver diagnostics to stderr. A nonzero resolver exit leaves the conflict for inspection. When only `resolveConflict` is defined it also handles delete/modify conflicts and must settle those index entries itself.
 
-```nu
-def desvio_install [] {
-    if (stamp_changed deps package-lock.json) {
-        in_tree npm ci
-        stamp_write deps package-lock.json
-    }
-}
+Each entry in `tasks` adds a `desvio-<name>` app. Choose names starting with a letter or digit and use letters, digits, `_` and `-`. The names `build` and `abort` are reserved. Arguments after `--` are appended to the task command. A string task receives them as shell positional parameters. Use `nix flake show` to list apps.
+
+```sh
+nix run .#desvio-build -- --help
+nix run .#desvio-build -- v1.4.0
+nix run .#desvio-build -- origin/main~10
+nix run .#desvio-build -- --assemble-only --no-resolve
 ```
-
-Two calls rather than one, deliberately: record the stamp only after the work succeeds, or a failed install leaves a stamp claiming it is current.
-
-## Pinning the base
-
-```nu
-desvio build v1.4.0            # a release tag
-desvio build origin/main~10    # ten back
-desvio build d012b6f07         # a specific commit
-```
-
-Use it to sit out a broken upstream, or to reproduce yesterday's build. The merges replay the same way; only the floor moves. The summary says how far behind you pinned.
-
-## Tasks
-
-A build is not the end of it: something has to start what came out, package it, install it. Those scripts belong to your project, not to desvio — but they all need the same facts about where the build is, and rediscovering them from `$0` is how a script ends up only working from one directory.
-
-Put an executable `<name>.nu` next to your `desvio.conf` and give it a `#!/usr/bin/env -S nu -n` shebang. Existing executable `.sh` tasks still work. When both extensions exist for a name, Desvio picks `.nu`.
-
-```nu
-desvio run start                 # ./start.nu
-desvio run start --no-desktop    # after a single name, arguments pass straight through
-desvio run package install       # in that order, and the first failure stops there
-desvio run                       # lists what is there
-```
-
-It loads the config the same way `build` does — honouring `--config` and `$env.DESVIO_CONFIG` — sets the cwd to `DESVIO_CONFIG_DIR`, and exports `DESVIO_WORKTREE`, `DESVIO_REPO`, `DESVIO_STATE`, `DESVIO_MANIFEST`, `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE`, `DESVIO_REMOTE`, `DESVIO_CONFIG_DIR`, `DESVIO_CONFIG_FILE` and `DESVIO_VERSION`, every path absolute. For example, save this as `start.nu` and run `chmod +x start.nu`.
-
-```nu
-#!/usr/bin/env -S nu -n
-def --wrapped main [...args: string] {
-    cd $env.DESVIO_WORKTREE
-    ^npm start -- ...$args
-}
-```
-
-A single task is `exec`ed, so its exit status and its signals are its own. A chain runs each in turn and stops at the first failure — packaging a tree whose gate never passed is worse than stopping. Every name is resolved before anything runs, so a typo in the last task costs you nothing. Arguments only make sense for one task, so naming several and passing arguments too is an error rather than a guess; `--` ends the name list if a task's own first argument is a bare word.
-
-`build` is not a task, so the whole path is two commands in a Nu script.
-
-```nu
-desvio build
-desvio run package install
-```
-
-That is deliberate. `build` has its own flags and its own gate, and a `run` that special-cased the name `build` would shadow anyone's real `build.nu`.
 
 ## Tests
 
-```nu
-tests/run.nu                 # everything
-tests/run.nu refsafety base  # only the files whose names match
-```
-
-The suite uses Nushell and Git. Every test builds a throwaway world — a bare origin, a clone of it standing in for your checkout, an isolated `HOME` and `GIT_CONFIG_GLOBAL` — so nothing it does can reach a repository you care about. Conflict tests use hooks and a local stand-in for Claude.
-
-The two suites that justify the rest are `test-refsafety.nu` and `test-markers.nu`: they hold the README's two structural promises, that your branches are never written to and that a conflict marker is never committed. Both are mutation-checked — breaking `assert_refs_unchanged` or `assert_no_markers` in `lib/` makes them fail.
-
-The full suite includes lint. Use `tests/run.nu --lint-only` to check syntax and file modes or `tests/run.nu --no-lint` to run just the tests. Run `nix flake check` to test the adios module against a temporary Git checkout.
+Run `nix flake check` in the Desvio repository. It runs the Git regression suite in temporary repositories and checks a consumer flake against a real merge, including both resolver hooks, task arguments and a failing gate. Conflict tests use local stand-ins for Claude.
 
 ## Known sharp edges
 
-- **A stale rerere resolution can be wrong.** rerere matches on conflict text, so a resolution recorded from one merge can replay into a different one. desvio refuses to commit a file that still holds conflict markers, but a resolution that dropped a side leaves no markers to find. The gate is what catches it — and once a bad resolution is recorded, every later build replays it silently and reports a green *conflict replayed from rerere*. To be rid of one: `desvio build --forget <branch>`, which merges that branch with rerere off so the conflict comes back, forgets the recorded answer, and records the replacement. One build fixes it permanently. A **rebased** branch needs none of this: rerere keys on the text of the conflict, so a rebase produces a different conflict and the stale entry simply stops matching.
-- **A stale deletion decision can be wrong, and nothing textual catches it.** A file judged dead stays judged dead: if a later branch adds the first reference to it, the recorded `delete` replays and takes the file out from under that reference. There are no markers for this and no check that fires — the gate is what catches it, and the gate is not universal. `desvio build --assemble-only` never runs it, and a config with no `desvio_verify` hook only warns. In those two modes a stale deletion exits 0 silently. `desvio build --forget <branch>` re-asks.
+- **A stale rerere resolution can be wrong.** rerere matches on conflict text, so a resolution recorded from one merge can replay into a different one. desvio refuses to commit a file that still holds conflict markers, but a resolution that dropped a side leaves no markers to find. The gate is what catches it — and once a bad resolution is recorded, every later build replays it silently and reports a green *conflict replayed from rerere*. To be rid of one: `nix run .#desvio-build -- --forget <branch>`, which merges that branch with rerere off so the conflict comes back, forgets the recorded answer, and records the replacement. One build fixes it permanently. A **rebased** branch needs none of this: rerere keys on the text of the conflict, so a rebase produces a different conflict and the stale entry simply stops matching.
+- **A stale deletion decision can be wrong, and nothing textual catches it.** A file judged dead stays judged dead: if a later branch adds the first reference to it, the recorded `delete` replays and takes the file out from under that reference. There are no markers for this and no check that fires — the gate is what catches it, and the gate is not universal. `nix run .#desvio-build -- --assemble-only` never runs it, and a config with no `hooks.verify` hook only warns. In those two modes a stale deletion exits 0 silently. `nix run .#desvio-build -- --forget <branch>` re-asks.
 - **A clean merge is not a correct merge.** See above.
-- **Bisecting shares one `node_modules`.** Probes clean with the same `DESVIO_CLEAN_KEEP` as a build, so an install hook without a `stamp_changed` guard reinstalls at every probe. And a failure caused by something `KEEP` preserves follows the search all the way down to the base, where desvio reports it as upstream's — which is why that verdict raises the possibility itself.
+- **Bisecting shares one `node_modules`.** Probes clean with the same `DESVIO_CLEAN_KEEP` as a build, so an install hook without a lockfile stamp reinstalls at every probe. And a failure caused by something `KEEP` preserves follows the search all the way down to the base, where desvio reports it as upstream's — which is why that verdict raises the possibility itself.
 - **A bisect finds *a* break, not every break.** Binary search returns a pass→fail pair it actually observed, so the branch it names is genuinely broken there. If two branches are independently broken you will find the second one on the next run.
-- **One worktree.** Anything that reads the tree while desvio rewrites it will misbehave; that is what `desvio_preflight` is for.
-- **A base on another remote is not fetched for you.** `desvio build fork/main` resolves against whatever `fork/main` was at your last fetch of it, unless the manifest also names a `fork/` line. The fetch set comes from the manifest, not from the base.
+- **One worktree.** Anything that reads the tree while desvio rewrites it will misbehave; that is what `hooks.preflight` is for.
+- **A base on another remote is not fetched for you.** `nix run .#desvio-build -- fork/main` resolves against whatever `fork/main` was at your last fetch of it, unless the manifest also names a `fork/` line. The fetch set comes from the manifest, not from the base.
 - **The agent needs `claude` on your PATH** and uses your account.
 
 ## Example

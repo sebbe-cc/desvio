@@ -1,5 +1,4 @@
 #!/usr/bin/env -S nu -n
-# Kept extensionless so desvio run does not list this packaging helper.
 const assets = 'packages/desktop/assets'
 
 def badge_png [file] {

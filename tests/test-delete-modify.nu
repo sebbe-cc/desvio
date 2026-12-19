@@ -16,7 +16,7 @@ def --env setup_delete_modify [] {
 it "a delete/modify conflict is decided, applied and recorded"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 
@@ -42,7 +42,7 @@ assert_eq $first_calls (calls) "the agent was not invoked"
 it "KEEP keeps the surviving side"
 setup_delete_modify
 fake_claude KEEP
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 
@@ -56,7 +56,7 @@ upstream_delete shared.txt "base: drop shared"
 ^git -C $env.REPO fetch -q origin
 topic_branch keeper shared.txt "topic-line" "origin/main~1"
 fake_claude KEEP
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest keeper
 run_desvio build
 
@@ -67,7 +67,7 @@ assert_contains $env.OUT "1 file kept" "and the decision applied"
 it "the decision survives a rebase of the topic branch"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 assert_eq 1 (calls) "the first build asked"
@@ -98,7 +98,7 @@ topic_branch edit-b b.txt "edit"
 topic_branch_delete kill-b b.txt
 
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest edit-a kill-a
 run_desvio build
 assert_eq 0 $env.STATUS "the first build succeeds"
@@ -112,7 +112,7 @@ assert_eq 2 (calls) "b.txt was asked about separately"
 it "a decision file that says something else stops the build"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 assert_eq 0 $env.STATUS "the first build succeeds"
@@ -134,7 +134,7 @@ topic_branch editor file.txt "editor-line"
 ^git -C $env.REPO checkout -q main
 topic_branch other-editor shared.txt "other-line"
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor other-editor mixed
 run_desvio build
 
@@ -160,7 +160,7 @@ let bumped = (^git -C $env.REPO commit-tree (^git -C $env.REPO rev-parse "HEAD^{
 ^git -C $env.REPO commit -qm "unsub: drop the submodule"
 ^git -C $env.REPO checkout -q main
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest bumper unsub
 run_desvio build
 
@@ -174,7 +174,7 @@ fixture_new
 topic_branch editor file.txt "editor-line"
 topic_branch_rename mover file.txt moved.txt
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor mover
 run_desvio build
 
@@ -199,7 +199,7 @@ let weird = "we\tird\nname.txt"
 ^git -C $env.REPO commit -qm "weird-remover: delete it"
 ^git -C $env.REPO checkout -q main
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest weird-editor weird-remover
 run_desvio build
 
@@ -210,7 +210,7 @@ assert_eq 1 (decisions) "and recorded once"
 it "an answer that is not DELETE or KEEP stops the build"
 setup_delete_modify
 fake_claude "probably delete it"
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 
@@ -221,7 +221,7 @@ assert_eq 0 (decisions) "and cached nothing"
 it "the deletion resolver is invoked read-only"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 assert_eq 0 $env.STATUS "the build succeeds"
@@ -240,7 +240,7 @@ it "a deletion resolver that edits the tree is caught"
 setup_delete_modify
 fake_claude DELETE
 $env.FAKE_MODE = "sneaky"
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 
@@ -252,20 +252,18 @@ it "with no claude on PATH the build says so rather than guessing"
 setup_delete_modify
 fake_claude DELETE
 unfake_claude
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build
 
 check ($env.STATUS != 0) "the build fails"
 assert_contains $env.OUT "no 'claude' on PATH" "it names the missing binary"
 
-it "a desvio_resolve_deletion hook is used instead of the agent"
+it "a resolveDeletion hook is used instead of the agent"
 setup_delete_modify
 fake_claude KEEP
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def --env desvio_resolve_deletion [topic subject path class] {
-    $path | save ($env.DESVIO_STATE | path join asked)
-    $env.DELETION_VERDICT = "delete"
-}'
+fixture_config --resolve {resolveDeletion: '$path | save ($env.DESVIO_STATE | path join asked)
+    "delete"'}
 manifest editor remover
 run_desvio build
 
@@ -274,19 +272,28 @@ assert_eq "file.txt" (open -r $"($env.BUILD)/state/asked" | str trim --right) "t
 assert_eq 0 (calls) "and the agent was not"
 assert_contains $env.OUT "1 file deleted" "the hook's answer was applied"
 
-it "a hook that leaves DELETION_VERDICT unset stops the build"
+it "a hook that prints no deletion verdict stops the build"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def --env desvio_resolve_deletion [topic subject path class] {}'
+fixture_config --resolve {resolveDeletion: ''}
 manifest editor remover
 run_desvio build
 
 check ($env.STATUS != 0) "the build fails"
-assert_contains $env.OUT "DELETION_VERDICT" "it names the thing the hook did not set"
+assert_contains $env.OUT "Expected delete, keep or handled" "it names the expected replies"
 
-it "a desvio_resolve_conflict hook that settles the path owns the outcome"
+it "a nonzero resolver exit invalidates a printed verdict"
 setup_delete_modify
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def desvio_resolve_conflict [topic subject] { gitw rm -q -f -- file.txt }'
+fixture_config --resolve {resolveDeletion: 'print delete; exit 9'}
+manifest editor remover
+run_desvio build
+check ($env.STATUS != 0) "the merge fails"
+assert_eq 0 (decisions) "no verdict is cached"
+check (tree_has file.txt editor-line) "the surviving file is untouched"
+
+it "a resolveConflict hook that settles the path owns the outcome"
+setup_delete_modify
+fixture_config --resolve {resolveConflict: 'gitw rm -q -f -- file.txt'}
 manifest editor remover
 run_desvio build
 
@@ -294,15 +301,15 @@ assert_eq 0 $env.STATUS "the build succeeds"
 assert_contains $env.OUT "settled by the resolver hook" "it says who settled it"
 assert_eq 0 (decisions) "and desvio cached no decision it did not make"
 
-it "a desvio_resolve_conflict hook that cannot settle it is told why"
+it "a resolveConflict hook that cannot settle it is told why"
 setup_delete_modify
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' (resolver_keep_both)
+fixture_config --resolve {resolveConflict: (resolver_keep_both)}
 manifest editor remover
 run_desvio build
 
 check ($env.STATUS != 0) "the build fails"
 assert_contains $env.OUT "no markers to remove" "it explains the shape of the conflict"
-assert_contains $env.OUT "desvio_resolve_deletion" "and names the hook to define"
+assert_contains $env.OUT "resolveDeletion" "and names the hook to define"
 
 it "--no-resolve leaves the delete/modify conflict in the tree"
 setup_delete_modify
@@ -329,7 +336,7 @@ topic_branch other-editor shared.txt "other-line"
 fake_claude DELETE
 
 $env.FAKE_MODE = "giveup"
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor other-editor doomed
 run_desvio build --keep-going
 
@@ -339,7 +346,7 @@ assert_eq 0 (decisions) "the decision from the abandoned merge was not recorded"
 it "--assemble-only still decides deletions"
 setup_delete_modify
 fake_claude DELETE
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1'
+fixture_config --resolve
 manifest editor remover
 run_desvio build --assemble-only
 

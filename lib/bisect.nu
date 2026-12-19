@@ -1,18 +1,14 @@
-# A hook can exit explicitly. Isolate gates so that we can report the status,
-# restore a bisected tree, and release the lock even in that case.
 def run_gate [hooks logfile?: string] {
-    const common = path self common.nu
-    let program = [
-        $"source ($common | to nuon)"
-        $"source ($env.DESVIO_CONFIG_FILE | to nuon)"
-        configure
-        ...$hooks
-    ] | str join (char nl)
+    cd $env.DESVIO_WORKTREE
+    if $logfile != null { '' | save -f $logfile }
     try {
-        if $logfile == null {
-            ^$nu.current-exe -n -c $program
-        } else {
-            ^$nu.current-exe -n -c $program out+err> $logfile
+        for hook in $hooks {
+            let cmd = $env.DESVIO_HOOKS | get $hook
+            if $logfile == null {
+                ^$cmd.0 ...($cmd | skip)
+            } else {
+                ^$cmd.0 ...($cmd | skip) out+err>> $logfile
+            }
         }
         0
     } catch {|err|
@@ -52,16 +48,16 @@ def solo_probe [base topic hooks] {
 
 def bisect_gate [base final topics quick verify] {
     let n = $topics | length
-    let gate = if $quick { 'desvio_verify_quick' } else { 'desvio_verify' }
-    let hooks = [desvio_install desvio_seed desvio_build $gate] | where {|h| has_hook $h }
+    let gate = if $quick { 'verifyQuick' } else { 'verify' }
+    let hooks = [install seed build $gate] | where {|h| has_hook $h }
     let what = if $verify { 'the gate' } else { 'the build' }
-    if $quick { print '       probing with desvio_verify_quick' }
+    if $quick { print '       probing with verifyQuick' }
     mut confirmed = false
     if $quick and $verify {
         if (probe $final 'the full assembly' $n $hooks) == 0 {
             warn "cannot say which branch — nothing to bisect with
- desvio_verify_quick PASSES on the very assembly that desvio_verify just failed.
- Widen the quick hook or drop it and run desvio build --bisect-gate again."
+ verifyQuick PASSES on the very assembly that verify just failed.
+ Widen the quick hook or drop it, then retry with nix run .#desvio-build -- --bisect-gate."
             return
         }
         $confirmed = true
@@ -70,8 +66,8 @@ def bisect_gate [base final topics quick verify] {
         warn $"no branch of yours broke ($what) — the base did
    (short $base)   (gitr log -1 --format=%s $base)
  Check upstream, the gate, and anything preserved by DESVIO_CLEAN_KEEP.
- Try an older base with desvio build ($env.DESVIO_BASE)~10."
-        if $quick and $verify { warn 'A stricter desvio_verify_quick can also cause this result.' }
+ Try an older base with nix run .#desvio-build -- ($env.DESVIO_BASE)~10."
+        if $quick and $verify { warn 'A stricter verifyQuick can also cause this result.' }
         return
     }
 
@@ -114,7 +110,7 @@ def bisect_gate [base final topics quick verify] {
         alone => {
             print $" It fails on its own too. Try rebasing it on the base.
    git -C ($env.DESVIO_REPO) rebase ($env.DESVIO_BASE) ($t.name)
-   desvio build"
+   nix run .#desvio-build"
         }
         together => {
             print ' It PASSES on its own. The branch works in isolation, the combination is broken.'
@@ -134,10 +130,10 @@ def bisect_gate [base final topics quick verify] {
 
 def build_failed [hook status base results option] {
     let headline = match $hook {
-        desvio_verify => 'the gate failed'
-        desvio_build => 'the build failed'
-        desvio_seed => 'the seed step failed'
-        desvio_install => 'install failed'
+        verify => 'the gate failed'
+        build => 'the build failed'
+        seed => 'the seed step failed'
+        install => 'install failed'
     }
     rule
     print (paint red_bold $" ($headline) — this build is not usable")
@@ -160,10 +156,9 @@ def build_failed [hook status base results option] {
         '1' => true
         _ => { (is-terminal -i) and (is-terminal -o) }
     }
-    let quick = has_hook desvio_verify_quick
+    let quick = has_hook verifyQuick
     if not $quick and $mode != '1' {
-        print ' Speed up probes with a quick hook in desvio.conf:
-   def desvio_verify_quick [] { in_tree npm run typecheck }'
+        print ' Speed up probes by defining config.desvio.hooks.verifyQuick.'
     }
     mut search = $mode == '1'
     if $mode == ask and $interactive {
@@ -172,13 +167,13 @@ def build_failed [hook status base results option] {
         let reply = (^head -n 1 | complete).stdout
         $search = $reply != '' and ($reply | str trim | str lowercase) in ['' y yes]
     }
-    if not $search { print "\n To find out which branch broke it, run\n   desvio build --bisect-gate"; return }
+    if not $search { print "\n To find out which branch broke it, run\n   nix run .#desvio-build -- --bisect-gate"; return }
 
     let final = gitw rev-parse HEAD | str trim
     let started = date now
     log $"bisecting (plural $n branch) to find out which one — about ($runs) gate runs"
     try {
-        bisect_gate $base $final $topics $quick ($hook == desvio_verify)
+        bisect_gate $base $final $topics $quick ($hook == verify)
     } finally {
         checkout_probe $final
         gitw checkout -q $env.DESVIO_BRANCH

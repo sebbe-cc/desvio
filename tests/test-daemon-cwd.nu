@@ -1,7 +1,6 @@
 #!/usr/bin/env -S nu -n
 source lib/harness.nu
-source ../lib/common.nu
-source ../examples/paseo/desvio.conf
+source ../examples/paseo/lib/preflight.nu
 source lib/process.nu
 
 fixture_new
@@ -11,8 +10,8 @@ let dir = $env.DESVIO_WORKTREE | path join packages server
 let pidfile = $env.HOME | path join .paseo paseo.pid
 mkdir $dir ($pidfile | path dirname)
 
-it "desvio_preflight passes without a pidfile"
-check (try { desvio_preflight; true } catch { false }) 'no daemon is allowed'
+it "preflight passes without a pidfile"
+check (try { preflight; true } catch { false }) 'no daemon is allowed'
 
 let pid = spawn_sleep $dir
 try {
@@ -21,7 +20,7 @@ try {
 
     it "a daemon in a subdirectory blocks the build"
     {pid: $pid} | to json | save $pidfile
-    let reason = try { desvio_preflight; '' } catch {|err| $err.msg }
+    let reason = try { preflight; '' } catch {|err| $err.msg }
     assert_contains $reason 'is serving from this tree' 'preflight names the running daemon'
 
     it "a different tree is safe, including one sharing its prefix"
@@ -38,5 +37,5 @@ try {
 
 it "a dead pid returns no cwd and does not block the build"
 assert_eq '' (paseo_daemon_cwd $pid) 'a dead process has no cwd'
-check (try { desvio_preflight; true } catch { false }) 'a stale pidfile is harmless'
+check (try { preflight; true } catch { false }) 'a stale pidfile is harmless'
 finish

@@ -104,19 +104,19 @@ def ask_claude [prompt file tools] {
 }
 
 def resolve_deletion [topic subject path class] {
-    if (has_hook desvio_resolve_deletion) {
-        $env.DELETION_VERDICT = ''
-        desvio_resolve_deletion $topic $subject $path $class
-        if $env.DELETION_VERDICT not-in [delete keep handled] {
-            die $"desvio_resolve_deletion left DELETION_VERDICT as '($env.DELETION_VERDICT)' for ($path)"
+    if (has_hook resolveDeletion) {
+        let reply = run_hook resolveDeletion $topic $subject $path $class
+        let verdict = $reply | default '' | str trim
+        if $verdict not-in [delete keep handled] {
+            die $"resolveDeletion returned '($verdict)' for ($path). Expected delete, keep or handled."
         }
-        return $env.DELETION_VERDICT
+        return $verdict
     }
-    if (has_hook desvio_resolve_conflict) {
-        desvio_resolve_conflict $topic $subject
+    if (has_hook resolveConflict) {
+        run_hook resolveConflict $topic $subject | ignore
         if (gitw --literal-pathspecs ls-files -u -- $path | is-empty) { return 'handled' }
-        die $"desvio_resolve_conflict left ($path) unmerged.
-  A delete/modify conflict has no markers to remove. Define desvio_resolve_deletion instead."
+        die $"resolveConflict left ($path) unmerged.
+  A delete/modify conflict has no markers to remove. Define resolveDeletion instead."
     }
 
     let them = $class == deleted-by-them
@@ -193,10 +193,9 @@ KEEP     — the file must survive the merge; something still needs it"
 }
 
 def resolve_content [topic subject] {
-    if (has_hook desvio_resolve_conflict) {
-        $env.RESOLVER_SUSPECT = ''
-        desvio_resolve_conflict $topic $subject
-        return $env.RESOLVER_SUSPECT
+    if (has_hook resolveConflict) {
+        let reply = run_hook resolveConflict $topic $subject
+        return ($reply | default '' | str trim)
     }
     let paths = gitw diff --name-only --diff-filter=U -z | nul_paths
     if ($paths | is-empty) { die 'no conflicted files to resolve' }
@@ -354,11 +353,11 @@ def resolve_merge [topic opts forget] {
   The conflict is LEFT IN PLACE. Resolve it by hand ONCE:
     cd ($env.DESVIO_WORKTREE)
     git status
-    ^$env.EDITOR <files>
+    # Edit the conflicted files.
     git add -A
     git commit --no-edit
   Then re-run. rerere records the resolution and replays it next time.
-  To give up on this branch instead: desvio abort"
+  To give up on this branch instead: nix run .#desvio-abort"
     }
 
     let stray = (gitw diff --name-only -z | nul_paths)

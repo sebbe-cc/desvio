@@ -84,10 +84,10 @@ def build_guards [] {
         die $"a merge is in progress at ($env.DESVIO_WORKTREE). Finish it:
     cd ($env.DESVIO_WORKTREE)
     git status
-    ^$env.EDITOR <files>
+    # Edit the conflicted files.
     git add -A
     git commit --no-edit
-  Then re-run to replay the recorded resolution. To give up instead: desvio abort"
+  Then re-run to replay the recorded resolution. To give up instead: nix run .#desvio-abort"
     }
     if (gitw status --porcelain | is-not-empty) {
         warn 'build tree has local changes — discarding them (never edit in here)'
@@ -218,7 +218,7 @@ def summary [base results gated] {
     for t in $results { summary_line $t }
     print $"\n built as\n   ($env.DESVIO_BRANCH | fill -w 14) (short (gitw rev-parse HEAD))\n                  ($env.DESVIO_WORKTREE)\n                  ($gated)"
     rule
-    if (has_hook desvio_next_steps) { desvio_next_steps }
+    if (has_hook nextSteps) { run_hook nextSteps }
 }
 
 def build [opts] {
@@ -242,7 +242,7 @@ def build [opts] {
         log $"creating build worktree at ($env.DESVIO_WORKTREE)"
         gitr worktree add -B $env.DESVIO_BRANCH $env.DESVIO_WORKTREE $base
     }
-    if (has_hook desvio_preflight) { desvio_preflight }
+    if (has_hook preflight) { run_hook preflight }
     build_guards
     let topics = resolve_manifest $manifest $failed
     let subject = gitr log -1 --format=%s $base | str trim --right
@@ -258,18 +258,18 @@ def build [opts] {
     if $opts.assemble {
         log '--assemble-only — assembled, skipping install and gate.'
     } else {
-        if not (has_hook desvio_install) { warn 'no desvio_install hook — skipping dependency install' }
-        let hooks = [desvio_install desvio_seed desvio_build desvio_verify] | where {|h| has_hook $h }
+        if not (has_hook install) { warn 'no install hook — skipping dependency install' }
+        let hooks = [install seed build verify] | where {|h| has_hook $h }
         for hook in $hooks {
-            if $hook == desvio_verify { log 'gate: desvio_verify' }
+            if $hook == verify { log 'gate: verify' }
             let status = run_gate [$hook]
             if $status != 0 {
                 build_failed $hook $status $base $results $opts.bisect
                 exit $status
             }
         }
-        let gated = if 'desvio_verify' in $hooks { 'gate passed: desvio_verify' } else {
-            warn 'no desvio_verify hook — this build was not verified. Textual merges can still be semantically broken.'
+        let gated = if 'verify' in $hooks { 'gate passed: verify' } else {
+            warn 'no verify hook — this build was not verified. Textual merges can still be semantically broken.'
             'no gate configured — nothing verified this build'
         }
         summary {ref: $ref oid: $base subject: $subject when: $when behind: $behind started: $started} $results $gated

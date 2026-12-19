@@ -1,20 +1,18 @@
 #!/usr/bin/env -S nu -n
 source lib/harness.nu
 
-let resolver = 'def desvio_resolve_conflict [topic subject] {
-    let calls = $env.DESVIO_STATE | path join calls
+let resolver = 'let calls = $env.DESVIO_STATE | path join calls
     "x\n" | save -a $calls
     let n = open -r $calls | lines | length
     for f in (gitw diff --name-only --diff-filter=U -z | nul_paths) {
         $"resolution-($n)\n" | save -f ($env.DESVIO_WORKTREE | path join $f)
-    }
-}'
+    }'
 
 def --env setup [] {
     fixture_new
     topic_branch conflicting file.txt "topic-line"
     upstream_commit file.txt "upstream-line" "base: third"
-    fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' $resolver
+    fixture_config --resolve {resolveConflict: $resolver}
     manifest conflicting
 }
 
@@ -78,10 +76,8 @@ fixture_new
 topic_branch editor file.txt "editor-line"
 topic_branch_delete remover file.txt
 
-fixture_config '$env.DESVIO_AUTO_RESOLVE = 1' 'def --env desvio_resolve_deletion [topic subject path class] {
-    "x\n" | save -a ($env.DESVIO_STATE | path join calls)
-    $env.DELETION_VERDICT = open -r ($env.DESVIO_STATE | path join verdict)
-}'
+fixture_config --resolve {resolveDeletion: '"x\n" | save -a ($env.DESVIO_STATE | path join calls)
+    open -r ($env.DESVIO_STATE | path join verdict)'}
 manifest editor remover
 mkdir $"($env.BUILD)/state"
 "delete" | save -f $"($env.BUILD)/state/verdict"

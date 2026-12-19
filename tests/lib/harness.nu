@@ -1,5 +1,5 @@
 const root = path self ../.. | path expand
-const bin = $root | path join bin desvio
+const bin = path self driver.nu
 
 # Keep real agents out even when a test fails to install its stub.
 $env.PATH = $env.PATH | where {|dir| not ($dir | path join claude | path exists) }
@@ -40,13 +40,13 @@ def finish [] {
 
 def --env --wrapped run_desvio [...args: string] {
     $env.OUT = ''
-    let r = ^$bin ...$args out+err>| complete
+    let r = ^$nu.current-exe -n $bin ...$args out+err>| complete
     $env.OUT = $r.stdout
     $env.STATUS = $r.exit_code
 }
 
 def --env --wrapped run_desvio_answering [answer ...args: string] {
-    let r = $"($answer)\n" | DESVIO_INTERACTIVE=1 ^$bin ...$args out+err>| complete
+    let r = $"($answer)\n" | DESVIO_INTERACTIVE=1 ^$nu.current-exe -n $bin ...$args out+err>| complete
     $env.OUT = $r.stdout
     $env.STATUS = $r.exit_code
 }
@@ -63,7 +63,6 @@ def --env fixture_new [] {
     $env.TEST_TMP = mktemp -d -t desvio-test.XXXXXX | path expand
     cd $env.TEST_TMP
     $env.HOME = $env.TEST_TMP | path join home
-    $env.DESVIO_HOME = $env.HOME | path join .desvio
     $env.GIT_CONFIG_GLOBAL = $env.TEST_TMP | path join gitconfig
     $env.GIT_CONFIG_SYSTEM = '/dev/null'
     $env.GIT_AUTHOR_NAME = 'desvio-test'
@@ -172,17 +171,23 @@ def fork_delete_branch [remote branch] { ^git -C $"(fork_path $remote)-work" pus
 def break_remote [name] { ^git -C $env.REPO remote set-url $name ($env.TEST_TMP | path join gone.git) }
 def tree_has [file text] { $text in (open --raw ($env.WORKTREE | path join $file) | lines) }
 
-def --env fixture_config [...extra: string] {
+def --env fixture_config [hooks: record = {} --resolve] {
     mkdir $env.BUILD
-    $env.DESVIO_CONFIG = $env.BUILD | path join desvio.conf
-    [
-        ('$env.DESVIO_REPO = ' + ($env.REPO | to nuon))
-        '$env.DESVIO_BRANCH = "integration"'
-        '$env.DESVIO_NAME = "test build"'
-        '$env.DESVIO_AUTO_RESOLVE = 0'
-        ...$extra
-        ''
-    ] | str join (char nl) | save -f $env.DESVIO_CONFIG
+    $env.DESVIO_REPO = $env.REPO
+    $env.DESVIO_BRANCH = 'integration'
+    $env.DESVIO_NAME = 'test build'
+    $env.DESVIO_AUTO_RESOLVE = if $resolve { '1' } else { '0' }
+    $env.TEST_HOOKS = $hooks | items {|name body|
+        let args = match $name {
+            resolveConflict => 'topic subject'
+            resolveDeletion => 'topic subject path class'
+            _ => ''
+        }
+        let script = $env.BUILD | path join $"($name).nu"
+        let common = $root | path join lib common.nu | to nuon
+        $"source ($common)\ndef main [($args)] {\n($body)\n}\n" | save -f $script
+        {name: $name, cmd: [$nu.current-exe -n $script]}
+    } | reduce -f {} {|item hooks| $hooks | insert $item.name $item.cmd } | to json -r
     '' | save -f ($env.BUILD | path join manifest.txt)
 }
 
@@ -191,13 +196,13 @@ def manifest [...names: string] {
 }
 
 def resolver_keep_both [extra = ''] {
-    r#'def --env desvio_resolve_conflict [topic subject] {
+    r#'
     for f in (gitw diff --name-only --diff-filter=U -z | nul_paths) {
         let path = $env.DESVIO_WORKTREE | path join $f
         let text = open --raw $path | str replace -arm "^(<<<<<<<.*|=======|>>>>>>>.*)\\n" ""
         $text | save -f $path
     }
-    '# + $extra + (char nl) + '}'
+    '# + $extra
 }
 
 def refs_of_topics [] {
@@ -213,7 +218,11 @@ def --env fake_claude [behavior] {
     touch $env.ARGV_LOG $env.CALL_LOG $env.UPATHS_LOG
     let dir = $env.TEST_TMP | path join fakebin
     mkdir $dir
-    cp ($root | path join tests lib claude.nu) ($dir | path join claude)
+    let stub = $dir | path join claude
+    open -r ($root | path join tests lib claude.nu)
+        | str replace '#!/usr/bin/env -S nu' $"#!($nu.current-exe)"
+        | save -f $stub
+    ^chmod +x $stub
     $env.PATH = $clean_path | prepend $dir
 }
 
