@@ -1,83 +1,96 @@
-#!/usr/bin/env bash
-#
-# desvio — keep a personal build of someone else's project.
-#
-# Merges the topic branches you name onto a fresh upstream, in a worktree of
-# your own checkout, and verifies the result. Your branches are never written to.
-#
-set -euo pipefail
+#!/usr/bin/env -S nu -n
+# Follow the installation symlink before looking for the library.
+const lib = path self | path expand | path dirname -n 2 | path join lib
+source ($lib | path join common.nu)
+source ($lib | path join usage.nu)
 
-DESVIO_VERSION="0.1.0"
-
-# Follow symlinks so `ln -s .../bin/desvio /usr/local/bin/desvio` works.
-SELF="${BASH_SOURCE[0]}"
-while [ -L "$SELF" ]; do
-  target=$(readlink "$SELF")
-  case "$target" in
-    /*) SELF="$target" ;;
-    *)  SELF="$(dirname "$SELF")/$target" ;;
-  esac
-done
-DESVIO_LIB="$(cd "$(dirname "$SELF")/../lib" && pwd)"
-DESVIO_HOME="${DESVIO_HOME:-$HOME/.desvio}"
-
-. "$DESVIO_LIB/common.sh"
-. "$DESVIO_LIB/resolve.sh"
-. "$DESVIO_LIB/cmd-build.sh"
-. "$DESVIO_LIB/cmd-abort.sh"
-. "$DESVIO_LIB/bisect.sh"
-. "$DESVIO_LIB/cmd-init.sh"
-. "$DESVIO_LIB/cmd-run.sh"
-
-usage() {
-  cat <<'EOF'
-usage: desvio <command> [options]
-
-  build [<base>]   assemble every branch in the manifest onto <base> and verify
-  abort            throw away a merge left half-finished in the build tree
-  run [<name>...]  run <name>.sh from your config directory, config loaded
-  init [<repo>]    write a desvio.conf and manifest.txt here
-  help [<command>] this, or a command's own options
-
-options before the command:
-  --config <file>  which desvio.conf to use
-  --version
-
-Config lookup, first hit wins:
-  --config <file>, $DESVIO_CONFIG, ./desvio.conf, $DESVIO_HOME/desvio.conf
-
-Read the branch-order doctrine in the manifest that `desvio init` writes. It is
-the part people get wrong.
-EOF
+def init [target] {
+    if ('desvio.conf' | path exists -n) { die './desvio.conf already exists — not overwriting it' }
+    let repo = $target | path expand --no-symlink
+    if ($repo | path expand | path type) != dir { die $"no such directory: ($target)" }
+    if (^git -C $repo rev-parse --git-dir | complete).exit_code != 0 {
+        warn $"($repo) is not a git checkout — fix DESVIO_REPO before building"
+    }
+    open --raw ($lib | path join desvio.conf.in)
+        | str replace -n '"@REPO@"' ($repo | to nuon)
+        | save desvio.conf
+    if not ('manifest.txt' | path exists -n) { cp ($lib | path join manifest.txt.in) manifest.txt }
+    log "wrote ./desvio.conf and ./manifest.txt"
+    print $"
+Next:
+  1. Put your branch names in manifest.txt \(they must exist in ($repo)\).
+  2. Adapt desvio_install and desvio_verify in desvio.conf. The template assumes npm.
+  3. desvio build"
 }
 
-while [ $# -gt 0 ]; do
-  # shellcheck disable=SC2034  # DESVIO_CONFIG is read by find_config in lib/common.sh
-  case "$1" in
-    --config) shift; [ $# -gt 0 ] || die "--config needs a file"; DESVIO_CONFIG="$1" ;;
-    --version) printf 'desvio %s\n' "$DESVIO_VERSION"; exit 0 ;;
-    -h|--help) usage; exit 0 ;;
-    --) shift; break ;;
-    -*) die "unknown option: $1" ;;
-    *) break ;;
-  esac
-  shift
-done
+def build_options [args] {
+    mut opts = {base: '', assemble: false, resolve: true, keep: false, bisect: '', forget: []}
+    mut forget = false
+    for arg in $args {
+        if $forget {
+            $opts.forget = $opts.forget | append $arg
+            $forget = false
+            continue
+        }
+        match $arg {
+            '--assemble-only' => { $opts.assemble = true }
+            '--no-resolve' => { $opts.resolve = false }
+            '--keep-going' => { $opts.keep = true }
+            '--bisect-gate' => { $opts.bisect = '1' }
+            '--no-bisect-gate' => { $opts.bisect = '0' }
+            '--forget' => { $forget = true }
+            '-h' | '--help' => { usage build; exit 0 }
+            _ => {
+                if ($arg | str starts-with '-') { die $"unknown option: ($arg)" }
+                if $opts.base != '' { die $"more than one base given: '($opts.base)' and '($arg)'" }
+                $opts.base = $arg
+            }
+        }
+    }
+    if $forget { die '--forget needs a branch name' }
+    $opts
+}
 
-CMD="${1:-help}"
-[ $# -gt 0 ] && shift
+def --wrapped main [...argv: string] {
+    $env.DESVIO_VERSION = '0.1.0'
+    $env.DESVIO_HOME = $env.DESVIO_HOME? | default -e ($env.HOME | path join .desvio)
+    mut args = $argv
+    while ($args | is-not-empty) {
+        match $args.0 {
+            '--config' => {
+                if ($args | length) < 2 { die '--config needs a file' }
+                $env.DESVIO_CONFIG = $args.1
+                $args = $args | skip 2
+            }
+            '--version' => { print $"desvio ($env.DESVIO_VERSION)"; return }
+            '-h' | '--help' => { usage; return }
+            '--' => { $args = $args | skip; break }
+            _ => {
+                if ($args.0 | str starts-with '-') { die $"unknown option: ($args.0)" }
+                break
+            }
+        }
+    }
+    let command = $args.0? | default help
+    let rest = $args | skip
+    let first = $rest.0? | default ''
+    let options = match $command {
+        help => { usage $first; return }
+        init => { init ($first | default -e $env.PWD); return }
+        build => { build_options $rest }
+        run | abort => {
+            if $first in ['-h' '--help'] { usage $command; return }
+            if $command == abort and ($rest | is-not-empty) { die $"abort takes no arguments, and got '($first)'" }
+            $rest
+        }
+        _ => { die $"unknown command: ($command)  \(try: desvio help\)" }
+    }
 
-case "$CMD" in
-  build) cmd_build "$@" ;;
-  abort) cmd_abort "$@" ;;
-  run)   cmd_run "$@" ;;
-  init)  cmd_init "$@" ;;
-  help)
-    case "${1:-}" in
-      build) cmd_build_usage ;;
-      abort) cmd_abort_usage ;;
-      run)   cmd_run_usage ;;
-      *)     usage ;;
-    esac ;;
-  *) die "unknown command: $CMD  (try: desvio help)" ;;
-esac
+    # Nu resolves source paths at parse time. Quote each path as a Nu literal
+    # and keep all command arguments out of the source text.
+    $env.DESVIO_CONFIG_FILE = find_config
+    $env.DESVIO_ARGS = {command: $command options: $options} | to json -r
+    let files = [($lib | path join common.nu) $env.DESVIO_CONFIG_FILE ($lib | path join commands.nu)]
+    let program = $files | each {|f| $"source ($f | to nuon)" } | str join (char nl)
+    exec $nu.current-exe -n -c $program
+}
