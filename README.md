@@ -12,27 +12,28 @@ Your topic branches are never written to.
 
 ## Install
 
-```sh
+```nu
 git clone https://github.com/cleiter/desvio.git
-mkdir -p ~/.local/bin
-ln -s "$PWD/desvio/bin/desvio" ~/.local/bin/desvio
+mkdir ~/.local/bin
+^ln -s ($env.PWD | path join desvio bin desvio) ~/.local/bin/desvio
 ```
 
 No root needed. If `~/.local/bin` is not already on your `PATH`, add it to your shell profile:
 
-```sh
-export PATH="$HOME/.local/bin:$PATH"
+```nu
+$env.PATH = $env.PATH | prepend ($env.HOME | path join .local bin)
 ```
 
-bash 3.2 or newer, git, and — for automatic conflict resolution — [Claude Code](https://claude.com/claude-code) on your `PATH`. macOS and Linux.
+Install [Nushell](https://www.nushell.sh/) and Git on macOS or Linux. CI uses Nu 0.117.0. The executable runs `nu -n`, so you can keep your usual login shell. Automatic conflict resolution also needs [Claude Code](https://claude.com/claude-code) on your `PATH`.
 
 ## Quick start
 
-```sh
-mkdir ~/.myproject-build && cd ~/.myproject-build
+```nu
+mkdir ~/.myproject-build
+cd ~/.myproject-build
 desvio init ~/src/myproject     # writes desvio.conf and manifest.txt
-$EDITOR manifest.txt            # one branch name per line
-$EDITOR desvio.conf             # what to install, build and verify
+^$env.EDITOR manifest.txt            # one branch name per line
+^$env.EDITOR desvio.conf             # what to install, build and verify
 desvio build
 ```
 
@@ -138,9 +139,9 @@ Turn it off with `desvio build --no-resolve` and resolve by hand; rerere records
 
 A conflict is left in the build tree on purpose: resolving it there and committing is what teaches rerere the resolution, and every build after that replays it for free. When you would rather not — the branch is stale, you will rebase it tomorrow — `desvio abort` throws the half-finished merge away without your having to enter the tree:
 
-```sh
+```nu
 desvio abort                     # the build tree goes back to the last merge that worked
-$EDITOR manifest.txt             # comment the branch out, or rebase it
+^$env.EDITOR manifest.txt             # comment the branch out, or rebase it
 desvio build
 ```
 
@@ -228,9 +229,12 @@ The question comes *after* the failure is already on screen, so answering no cos
 
 Define `desvio_verify_quick` — the fast half of your gate — and the probes use that instead:
 
-```sh
-desvio_verify()       { in_tree npm run typecheck; in_tree npm run lint; }
-desvio_verify_quick() { in_tree npm run typecheck; }
+```nu
+def desvio_verify [] {
+    in_tree npm run typecheck
+    in_tree npm run lint
+}
+def desvio_verify_quick [] { in_tree npm run typecheck }
 ```
 
 If the quick hook does not reproduce the failure, desvio says so and refuses to bisect rather than name whichever branch the search happened to stop on. It refuses in three other cases too, for the same reason: when the base itself fails the gate (upstream, not you), when nothing fails on a second run (a gate that will not fail twice cannot be bisected), and it reports a break that needs two branches as a combination rather than accusing one of them.
@@ -239,7 +243,19 @@ The tree is left exactly as it failed, including after Ctrl-C. Look at it there 
 
 ## Configuration
 
-`desvio.conf` is sourced as bash: a value can be computed, and a hook is an ordinary function. It runs with your privileges, exactly like a Makefile in a repo you cloned. Paths are relative to the config file. Lookup order is `--config <file>`, `$DESVIO_CONFIG`, `./desvio.conf`, `$DESVIO_HOME/desvio.conf`.
+**Existing Bash configs need a one-time conversion.** Keep `manifest.txt` and your state directory. In `desvio.conf`, set variables with `$env.` and write hooks as Nushell commands. Run `desvio init` in a fresh directory for a full example.
+
+```nu
+$env.DESVIO_REPO = $env.HOME | path join src myproject
+$env.DESVIO_BRANCH = "my-build"
+$env.DESVIO_AUTO_RESOLVE = 0
+
+def desvio_verify [] { in_tree npm test }
+```
+
+Desvio sources this file as Nushell code with your privileges. Only use configs you trust. Paths are relative to the config file. Lookup order is `--config <file>`, `$env.DESVIO_CONFIG`, `./desvio.conf`, then `$env.DESVIO_HOME/desvio.conf`. The default home is `~/.desvio`.
+
+Each install, seed, build and verification hook runs in a separate Nu process. Bisect runs the sequence in one process per probe. These processes source the config again, so keep side effects inside hooks. A failing external command stops the hook. Use `die "reason"` or `exit 3` to fail a gate explicitly. A Nushell `return 3` just returns a value.
 
 | Variable | Default | |
 |---|---|---|
@@ -270,16 +286,17 @@ Hooks, all optional, called in this order. `desvio_install`, `desvio_seed`, `des
 | `desvio_verify` | **the gate** |
 | `desvio_verify_quick` | the fast half of the gate, used only by a bisect. If it does not reproduce a failure, desvio refuses to bisect rather than guess |
 | `desvio_next_steps` | printed under the summary |
-| `desvio_resolve_conflict` | replace the built-in resolver. Takes `<topic> <subject>`, returns 0 when every marker is gone. May set `RESOLVER_SUSPECT` to one line when it cleared every marker but believes the result is still broken |
-| `desvio_resolve_deletion` | answer a delete/modify conflict, which has no markers. Takes `<topic> <subject> <path> <class>`, where class is `deleted-by-them` or `deleted-by-us`, and sets `DELETION_VERDICT` to `delete`, `keep`, or `handled` if it settled the index itself — desvio caches nothing it did not decide. Without this hook, a config that defines only `desvio_resolve_conflict` is given the merge and believed by the state of the index rather than by its return code |
+| `desvio_resolve_conflict` | replace the built-in resolver. Takes `[topic subject]`. Raise an error if resolution fails. Use `def --env` to set `$env.RESOLVER_SUSPECT` to one line when it cleared every marker but believes the result is still broken |
+| `desvio_resolve_deletion` | answer a delete/modify conflict, which has no markers. Takes `[topic subject path class]`, where class is `deleted-by-them` or `deleted-by-us`, and uses `def --env` to set `$env.DELETION_VERDICT` to `delete`, `keep`, or `handled` if it settled the index itself — desvio caches nothing it did not decide. Without this hook, a config that defines only `desvio_resolve_conflict` is given the merge and believed by the state of the index rather than by its return code |
 
 Inside a hook you have `log`, `warn`, `die`, `in_tree <cmd...>`, `gitw`/`gitr`, and `stamp_changed`/`stamp_write` for skipping work when nothing moved:
 
-```sh
-desvio_install() {
-  if stamp_changed deps package-lock.json; then
-    in_tree npm ci && stamp_write deps package-lock.json
-  fi
+```nu
+def desvio_install [] {
+    if (stamp_changed deps package-lock.json) {
+        in_tree npm ci
+        stamp_write deps package-lock.json
+    }
 }
 ```
 
@@ -287,7 +304,7 @@ Two calls rather than one, deliberately: record the stamp only after the work su
 
 ## Pinning the base
 
-```sh
+```nu
 desvio build v1.4.0            # a release tag
 desvio build origin/main~10    # ten back
 desvio build d012b6f07         # a specific commit
@@ -299,43 +316,48 @@ Use it to sit out a broken upstream, or to reproduce yesterday's build. The merg
 
 A build is not the end of it: something has to start what came out, package it, install it. Those scripts belong to your project, not to desvio — but they all need the same facts about where the build is, and rediscovering them from `$0` is how a script ends up only working from one directory.
 
-Put an executable `<name>.sh` next to your `desvio.conf` and run it with:
+Put an executable `<name>.nu` next to your `desvio.conf` and give it a `#!/usr/bin/env -S nu -n` shebang. Existing executable `.sh` tasks still work. When both extensions exist for a name, Desvio picks `.nu`.
 
-```sh
-desvio run start                 # ./start.sh
-desvio run package --no-install  # after a single name, arguments pass straight through
+```nu
+desvio run start                 # ./start.nu
+desvio run start --no-desktop    # after a single name, arguments pass straight through
 desvio run package install       # in that order, and the first failure stops there
 desvio run                       # lists what is there
 ```
 
-It loads the config the same way `build` does — honouring `--config` and `$DESVIO_CONFIG` — sets the cwd to the config directory, and exports `DESVIO_WORKTREE`, `DESVIO_REPO`, `DESVIO_STATE`, `DESVIO_MANIFEST`, `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE`, `DESVIO_REMOTE`, `DESVIO_CONFIG_FILE` and `DESVIO_VERSION`, every path absolute. So the whole of a task's preamble is:
+It loads the config the same way `build` does — honouring `--config` and `$env.DESVIO_CONFIG` — sets the cwd to the config directory, and exports `DESVIO_WORKTREE`, `DESVIO_REPO`, `DESVIO_STATE`, `DESVIO_MANIFEST`, `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE`, `DESVIO_REMOTE`, `DESVIO_CONFIG_FILE` and `DESVIO_VERSION`, every path absolute. For example, save this as `start.nu` and run `chmod +x start.nu`.
 
-```sh
-: "${DESVIO_WORKTREE:?run this with: desvio run start}"
+```nu
+#!/usr/bin/env -S nu -n
+def --wrapped main [...args: string] {
+    cd $env.DESVIO_WORKTREE
+    ^npm start -- ...$args
+}
 ```
 
 A single task is `exec`ed, so its exit status and its signals are its own. A chain runs each in turn and stops at the first failure — packaging a tree whose gate never passed is worse than stopping. Every name is resolved before anything runs, so a typo in the last task costs you nothing. Arguments only make sense for one task, so naming several and passing arguments too is an error rather than a guess; `--` ends the name list if a task's own first argument is a bare word.
 
-`build` is not a task, so the whole path is two commands joined by the shell:
+`build` is not a task, so the whole path is two commands in a Nu script.
 
-```sh
-desvio build && desvio run package install
+```nu
+desvio build
+desvio run package install
 ```
 
-That is deliberate. `build` has its own flags and its own gate, and a `run` that special-cased the name `build` would shadow anyone's real `build.sh`.
+That is deliberate. `build` has its own flags and its own gate, and a `run` that special-cased the name `build` would shadow anyone's real `build.nu`.
 
 ## Tests
 
-```sh
-tests/run.sh                 # everything
-tests/run.sh refsafety base  # only the files whose names match
+```nu
+tests/run.nu                 # everything
+tests/run.nu refsafety base  # only the files whose names match
 ```
 
-Plain bash and git, no test framework to install. Every test builds a throwaway world — a bare origin, a clone of it standing in for your checkout, an isolated `HOME` and `GIT_CONFIG_GLOBAL` — so nothing it does can reach a repository you care about. Conflicts are resolved by an injected `desvio_resolve_conflict`, never by the real agent.
+The suite uses Nushell and Git. Every test builds a throwaway world — a bare origin, a clone of it standing in for your checkout, an isolated `HOME` and `GIT_CONFIG_GLOBAL` — so nothing it does can reach a repository you care about. Conflict tests use hooks and a local stand-in for Claude.
 
-The two suites that justify the rest are `test-refsafety.sh` and `test-markers.sh`: they hold the README's two structural promises, that your branches are never written to and that a conflict marker is never committed. Both are mutation-checked — breaking `assert_refs_unchanged` or `assert_no_markers` in `lib/` makes them fail.
+The two suites that justify the rest are `test-refsafety.nu` and `test-markers.nu`: they hold the README's two structural promises, that your branches are never written to and that a conflict marker is never committed. Both are mutation-checked — breaking `assert_refs_unchanged` or `assert_no_markers` in `lib/` makes them fail.
 
-CI runs the suite on Linux and macOS, and on macOS a second time with `/bin/bash` first on `PATH`, which is the only way the bash 3.2 support claimed above is actually exercised.
+CI runs `tests/run.nu --lint-only` and `tests/run.nu --no-lint` on Linux and macOS. A full local run includes both steps.
 
 ## Known sharp edges
 
