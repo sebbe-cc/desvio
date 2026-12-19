@@ -24,7 +24,7 @@ No root needed. If `~/.local/bin` is not already on your `PATH`, add it to your 
 $env.PATH = $env.PATH | prepend ($env.HOME | path join .local bin)
 ```
 
-Install [Nushell](https://www.nushell.sh/) and Git on macOS or Linux. CI uses Nu 0.117.0. The executable runs `nu -n`, so you can keep your usual login shell. Automatic conflict resolution also needs [Claude Code](https://claude.com/claude-code) on your `PATH`.
+Install [Nushell](https://www.nushell.sh/) and Git on macOS or Linux. The executable runs `nu -n`, so you can keep your usual login shell. Automatic conflict resolution also needs [Claude Code](https://claude.com/claude-code) on your `PATH`.
 
 ## Quick start
 
@@ -357,7 +357,7 @@ The suite uses Nushell and Git. Every test builds a throwaway world — a bare o
 
 The two suites that justify the rest are `test-refsafety.nu` and `test-markers.nu`: they hold the README's two structural promises, that your branches are never written to and that a conflict marker is never committed. Both are mutation-checked — breaking `assert_refs_unchanged` or `assert_no_markers` in `lib/` makes them fail.
 
-CI runs `tests/run.nu --lint-only` and `tests/run.nu --no-lint` on Linux and macOS. A full local run includes both steps.
+The full suite includes lint. Use `tests/run.nu --lint-only` to check syntax and file modes or `tests/run.nu --no-lint` to run just the tests.
 
 ## Known sharp edges
 
