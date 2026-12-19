@@ -41,7 +41,7 @@ With no merge in progress it says so and exits 0 — safe to run without looking
   desvio build'# }
         run => { print r#'usage: desvio run [<name>...] [args...]
 
-  <name>   a script <name>.nu sitting next to your desvio.conf. Several run in
+  <name>   a script <name>.nu in the config directory. Several run in
            the order you name them, and the first failure stops the chain.
            Flags after one name pass through. Use -- before a bare argument.
 
@@ -52,7 +52,7 @@ directory, and these in the environment as absolute paths:
 
   DESVIO_WORKTREE  DESVIO_REPO   DESVIO_STATE   DESVIO_MANIFEST
   DESVIO_BRANCH    DESVIO_NAME   DESVIO_BASE    DESVIO_REMOTE
-  DESVIO_CONFIG_FILE  DESVIO_VERSION
+  DESVIO_CONFIG_FILE  DESVIO_CONFIG_DIR  DESVIO_VERSION
 
 So a task is an ordinary script that reads $DESVIO_WORKTREE and needs no idea
 where it was invoked from:

@@ -1,5 +1,5 @@
 def run_tasks [args] {
-    cd ($env.DESVIO_CONFIG_FILE | path dirname)
+    cd $env.DESVIO_CONFIG_DIR
     let names = $args | take while {|arg| not ($arg | str starts-with '-') }
     let count = $names | length
     let tail = $args | skip $count
@@ -12,10 +12,10 @@ def run_tasks [args] {
     if $count == 0 {
         if ($params | is-not-empty) { die $"unknown option: ($params.0)  \(try: desvio help run\)" }
         if ($tasks | is-empty) {
-            die $"no tasks next to ($env.DESVIO_CONFIG_FILE).
+            die $"no tasks in ($env.PWD).
   A task is an executable <name>.nu in that directory. See: desvio help run"
         }
-        print $"\ntasks next to ($env.DESVIO_CONFIG_FILE):\n"
+        print $"\ntasks in ($env.PWD):\n"
         for name in $list { print $"  desvio run ($name)" }
         exit 2
     }

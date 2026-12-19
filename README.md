@@ -26,6 +26,46 @@ $env.PATH = $env.PATH | prepend ($env.HOME | path join .local bin)
 
 Install [Nushell](https://www.nushell.sh/) and Git on macOS or Linux. The executable runs `nu -n`, so you can keep your usual login shell. Automatic conflict resolution also needs [Claude Code](https://claude.com/claude-code) on your `PATH`.
 
+### Nix and adios-flake
+
+From a Desvio checkout, `nix run . -- --help` runs the CLI and `nix build` produces `result/bin/desvio`. The package includes Nushell and Git. Supply Claude Code and any tools your hooks use on `PATH`.
+
+To configure Desvio in another [adios-flake](https://github.com/Mic92/adios-flake) project, include `inputs.desvio.flakeModule` and set `config.desvio`.
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    adios-flake.url = "github:Mic92/adios-flake";
+    desvio.url = "git+https://source.tanstack.com/@sebbe-cc/desvio.git";
+    desvio.inputs.nixpkgs.follows = "nixpkgs";
+    desvio.inputs.adios-flake.follows = "adios-flake";
+  };
+
+  outputs = inputs@{ self, adios-flake, ... }:
+    adios-flake.lib.mkFlake {
+      inherit inputs self;
+      systems = [ "x86_64-linux" "aarch64-darwin" ];
+      modules = [ inputs.desvio.flakeModule ];
+      config.desvio = {
+        repo = "../myproject";
+        branch = "my-build";
+        manifest = ./manifest.txt;
+        autoResolve = false;
+        extraConfig = ''
+          def desvio_verify [] { in_tree npm test }
+        '';
+      };
+    };
+}
+```
+
+Run `nix run .#desvio -- build` from your build directory. Use a string for the live checkout (`repo`). The generated config resolves relative paths and looks for tasks in the directory where you invoke Desvio. This keeps `build-tree` and `state` writable. A Nix path like `./manifest.txt` pins the manifest in the store. Omit `manifest` to read the live `manifest.txt` instead.
+
+The [configuration variables](#configuration) map to camelCase keys, so `DESVIO_RESOLVER_EFFORT` becomes `resolverEffort`. Use booleans for `autoResolve` and `interactive`, and a boolean or `"ask"` for `bisectGate`. Put trusted Nushell hooks in `extraConfig`. Keep secrets out of the generated config, which you can inspect with `nix build .#desvio-config`.
+
+The module adds `packages.desvio` and `apps.desvio` per system. Without settings it uses the usual config lookup. With settings, `--config` and `DESVIO_CONFIG` still override the generated file.
+
 ## Quick start
 
 ```nu
@@ -325,7 +365,7 @@ desvio run package install       # in that order, and the first failure stops th
 desvio run                       # lists what is there
 ```
 
-It loads the config the same way `build` does — honouring `--config` and `$env.DESVIO_CONFIG` — sets the cwd to the config directory, and exports `DESVIO_WORKTREE`, `DESVIO_REPO`, `DESVIO_STATE`, `DESVIO_MANIFEST`, `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE`, `DESVIO_REMOTE`, `DESVIO_CONFIG_FILE` and `DESVIO_VERSION`, every path absolute. For example, save this as `start.nu` and run `chmod +x start.nu`.
+It loads the config the same way `build` does — honouring `--config` and `$env.DESVIO_CONFIG` — sets the cwd to `DESVIO_CONFIG_DIR`, and exports `DESVIO_WORKTREE`, `DESVIO_REPO`, `DESVIO_STATE`, `DESVIO_MANIFEST`, `DESVIO_BRANCH`, `DESVIO_NAME`, `DESVIO_BASE`, `DESVIO_REMOTE`, `DESVIO_CONFIG_DIR`, `DESVIO_CONFIG_FILE` and `DESVIO_VERSION`, every path absolute. For example, save this as `start.nu` and run `chmod +x start.nu`.
 
 ```nu
 #!/usr/bin/env -S nu -n
@@ -357,7 +397,7 @@ The suite uses Nushell and Git. Every test builds a throwaway world — a bare o
 
 The two suites that justify the rest are `test-refsafety.nu` and `test-markers.nu`: they hold the README's two structural promises, that your branches are never written to and that a conflict marker is never committed. Both are mutation-checked — breaking `assert_refs_unchanged` or `assert_no_markers` in `lib/` makes them fail.
 
-The full suite includes lint. Use `tests/run.nu --lint-only` to check syntax and file modes or `tests/run.nu --no-lint` to run just the tests.
+The full suite includes lint. Use `tests/run.nu --lint-only` to check syntax and file modes or `tests/run.nu --no-lint` to run just the tests. Run `nix flake check` to test the adios module against a temporary Git checkout.
 
 ## Known sharp edges
 

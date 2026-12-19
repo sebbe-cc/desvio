@@ -42,7 +42,7 @@ def find_config [] {
 
 def config_relative [file] {
     if ($file | str starts-with '~/') { return ($file | path expand --no-symlink) }
-    $env.DESVIO_CONFIG_FILE | path dirname | path join $file | path expand --no-symlink
+    $env.DESVIO_CONFIG_DIR | path join $file | path expand --no-symlink
 }
 
 def default_base [] {

@@ -89,6 +89,7 @@ def --wrapped main [...argv: string] {
     # Nu resolves source paths at parse time. Quote each path as a Nu literal
     # and keep all command arguments out of the source text.
     $env.DESVIO_CONFIG_FILE = find_config
+    $env.DESVIO_CONFIG_DIR = $env.DESVIO_CONFIG_FILE | path dirname
     $env.DESVIO_ARGS = {command: $command options: $options} | to json -r
     let files = [($lib | path join common.nu) $env.DESVIO_CONFIG_FILE ($lib | path join commands.nu)]
     let program = $files | each {|f| $"source ($f | to nuon)" } | str join (char nl)

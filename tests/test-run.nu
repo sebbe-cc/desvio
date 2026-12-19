@@ -80,7 +80,7 @@ assert_dies_with 'chmod +x' run locked
 it "a directory with no tasks says what a task is"
 setup
 run_desvio run
-assert_contains $env.OUT "no tasks next to" "it says there are none"
+assert_contains $env.OUT $"no tasks in ($env.BUILD)" "it names the directory it searched"
 assert_contains $env.OUT "executable <name>.nu" "and what one looks like"
 
 it "--config is honoured from an unrelated directory"
